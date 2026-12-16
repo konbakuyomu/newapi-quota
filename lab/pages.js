@@ -16,8 +16,8 @@ function record(name, pass, detail) {
   console.log((pass ? 'PASS ' : 'FAIL ') + name + '  ' + JSON.stringify(detail || {}));
 }
 
-async function signedIn(browser, username, password) {
-  const context = await browser.newContext({ viewport: { width: 1180, height: 900 }, deviceScaleFactor: 2 });
+async function signedIn(browser, username, password, viewport) {
+  const context = await browser.newContext({ viewport: viewport || { width: 1180, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   const problems = [];
   // A refused request also shows in the console as "Failed to load resource"; the checks look at those themselves.
@@ -34,14 +34,18 @@ async function signedIn(browser, username, password) {
   return { context, page, problems };
 }
 
+// fits says whether the page is no wider than the screen it is shown on.
+const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+const PHONE = { width: 390, height: 844 };
+
 (async () => {
   const browser = await chromium.launch();
 
   // The administrator.
   const admin = await signedIn(browser, 'root', 'Lab-root-pw-1');
   await admin.page.goto(FRONT + '/quota/admin');
-  await admin.page.waitForSelector('#categories section.block');
-  const names = await admin.page.$$eval('#categories section.block h2', nodes => nodes.map(n => n.textContent));
+  await admin.page.waitForSelector('#categories .blk');
+  const names = await admin.page.$$eval('#categories .blk h2', nodes => nodes.map(n => n.textContent));
   record('the administrator page lists the categories', names.includes('GPT') && names.includes('DeepSeek'), { names });
   await admin.page.screenshot({ path: path.join(RUN, 'admin.png'), fullPage: true });
 
@@ -52,10 +56,10 @@ async function signedIn(browser, username, password) {
   await admin.page.fill('#category-form input[name=total]', '5');
   await admin.page.screenshot({ path: path.join(RUN, 'admin-new-category.png') });
   await admin.page.click('#category-form button[type=submit]');
-  const section = admin.page.locator('#categories section.block', { has: admin.page.locator('h2', { hasText: '页面测试' }) });
+  const section = admin.page.locator('#categories .blk', { has: admin.page.locator('h2', { hasText: '页面测试' }) });
   await section.waitFor();
-  const meta = await section.locator('.meta').textContent();
-  record('a category made on the page appears with its settings', meta.includes('每周') && meta.includes('$5.00'), { meta });
+  const facts = await section.locator('.facts').textContent();
+  record('a category made on the page appears with its settings', facts.includes('每周') && facts.includes('$5.00'), { facts });
 
   await section.getByRole('button', { name: '添加成员' }).click();
   await admin.page.selectOption('#account-form select[name=user]', { index: 1 });
@@ -65,50 +69,82 @@ async function signedIn(browser, username, password) {
   const refused = await admin.page.textContent('#account-error');
   await admin.page.fill('#account-form input[name=share]', '2');
   await admin.page.click('#account-form button[type=submit]');
-  await section.locator('tbody tr td.num').first().waitFor();
+  await section.locator('tbody tr td.figure').first().waitFor();
   const row = await section.locator('tbody tr').first().textContent();
   record('a share past the total is refused in the dialog; one within it is added', refused.includes('总额度不够') && row.includes('$2.00'), { refused, row });
 
-  await section.getByRole('button', { name: '加减余额' }).click();
-  await admin.page.fill('#amount-form input[name=amount]', '-0.5');
-  await admin.page.fill('#amount-form input[name=note]', '页面上扣的');
-  await admin.page.click('#amount-form button[type=submit]');
-  await admin.page.waitForFunction(() => !document.getElementById('amount-dialog').open);
-  await section.getByRole('button', { name: '流水' }).click();
-  await admin.page.waitForSelector('#entries tr td');
+  // Everything about one member's share is behind one button.
+  const text = id => admin.page.textContent(id);
+  await section.getByRole('button', { name: '管理' }).click();
+  await admin.page.waitForSelector('#entries tr td.time');
+  await admin.page.fill('#adjust-form input[name=amount]', '-0.5');
+  await admin.page.fill('#adjust-form input[name=note]', '页面上扣的');
+  await admin.page.click('#adjust-form button[type=submit]');
+  await admin.page.waitForFunction(() => document.getElementById('adjust-saved').textContent !== '');
+  await admin.page.fill('#share-form input[name=share]', '3');
+  await admin.page.click('#share-form button[type=submit]');
+  await admin.page.waitForFunction(() => document.getElementById('share-saved').textContent !== '');
+  await admin.page.waitForFunction(() => document.querySelectorAll('#entries tr').length === 3);
   const journal = await admin.page.$$eval('#entries tr', rows => rows.map(r => r.textContent));
-  record('the journal of a share shows the opening and the adjustment with who made it', journal.length === 2 && journal[0].includes('页面上扣的') && journal[0].includes('root'), { journal });
-  await admin.page.screenshot({ path: path.join(RUN, 'admin-entries.png') });
-  await admin.page.click('#entries-dialog [data-close]');
+  const figures = await text('#member-facts');
+  record('the member dialog adjusts once, changes the share, and shows both in the journal with who made them',
+    journal[1].includes('页面上扣的') && journal[1].includes('root') && journal[0].includes('份额 $2 → $3') &&
+    figures.includes('$2.50') && figures.includes('$3.00') && await admin.page.isVisible('#member-dialog'), { journal, figures });
+  await admin.page.screenshot({ path: path.join(RUN, 'admin-member.png') });
 
-  admin.page.on('dialog', d => d.accept());
-  await section.getByRole('button', { name: '移除' }).click();
+  // Removing asks first: one click only arms the button.
+  await admin.page.click('#member-remove');
+  const armed = await text('#member-remove');
+  const still = await admin.page.isVisible('#member-dialog') && await section.locator('tbody tr td.figure').count() === 1;
+  await admin.page.click('#member-remove');
   await section.locator('td.empty').waitFor();
-  await section.getByRole('button', { name: '删除' }).click();
+  const closed = !(await admin.page.isVisible('#member-dialog'));
+  await section.getByRole('button', { name: '编辑' }).click();
+  await admin.page.click('#category-remove');
+  const armedCategory = await text('#category-remove');
+  await admin.page.click('#category-remove');
   await section.waitFor({ state: 'detached' });
-  record('the share and the category can be removed again', true);
+  record('removing a share or a category takes a second click on the same button', armed === '确认移除？' && still && closed && armedCategory === '确认删除？',
+    { armed, still, closed, armedCategory });
   record('the administrator page ran without script or content-policy errors', admin.problems.length === 0, { problems: admin.problems });
 
   // A member.
   const member = await signedIn(browser, 'u1', 'Lab-member-pw-1');
   await member.page.goto(FRONT + '/quota/');
-  await member.page.waitForSelector('#cards .card');
-  const cards = await member.page.$$eval('#cards .card .name', nodes => nodes.map(n => n.firstChild.textContent));
+  await member.page.waitForSelector('#windows .win');
+  const wins = await member.page.$$eval('#windows .win-title', nodes => nodes.map(n => n.textContent));
   const adminLink = await member.page.isVisible('#admin');
-  await member.page.waitForSelector('#entries tr'); // the journal is fetched after the cards
-  const rows = await member.page.$$eval('#entries tr', r => r.length);
-  record('the member page shows his own categories and journal, and no way into the administration', cards.includes('GPT') && cards.includes('Gemini') && !adminLink && rows > 3, { cards, journal_rows: rows });
+  await member.page.waitForSelector('#lines .line'); // the journal is fetched after the windows
+  const lines = await member.page.$$eval('#lines .line', r => r.length);
+  const headline = await member.page.textContent('#verdict-title');
+  record('the member page says whether he can use it, shows his own categories and journal, and no way into the administration',
+    wins.includes('GPT') && wins.includes('Gemini') && !adminLink && lines > 3 && headline !== '', { headline, wins, journal_lines: lines });
   await member.page.screenshot({ path: path.join(RUN, 'member.png'), fullPage: true });
   await member.page.goto(FRONT + '/quota/admin');
   await member.page.waitForFunction(() => document.getElementById('note').textContent.includes('管理员'));
-  record('a member who opens the administrator page is told it is for administrators', (await member.page.$$('#categories section')).length === 0, { note: await member.page.textContent('#note') });
+  record('a member who opens the administrator page is told it is for administrators', !(await member.page.isVisible('#page')), { note: await member.page.textContent('#note') });
   record('the member page ran without script or content-policy errors', member.problems.length === 0, { problems: member.problems });
+
+  // On a phone.
+  const phone = await signedIn(browser, 'u1', 'Lab-member-pw-1', PHONE);
+  await phone.page.goto(FRONT + '/quota/');
+  await phone.page.waitForSelector('#lines .line');
+  const memberFits = await fits(phone.page);
+  await phone.page.screenshot({ path: path.join(RUN, 'member-phone.png'), fullPage: true });
+  const phoneAdmin = await signedIn(browser, 'root', 'Lab-root-pw-1', PHONE);
+  await phoneAdmin.page.goto(FRONT + '/quota/admin');
+  await phoneAdmin.page.waitForSelector('#categories .blk');
+  const adminFits = await fits(phoneAdmin.page);
+  await phoneAdmin.page.locator('#categories .blk').first().getByRole('button', { name: '管理' }).first().click();
+  await phoneAdmin.page.waitForSelector('#entries tr td.time');
+  const dialogFits = await phoneAdmin.page.$eval('#member-dialog', d => d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= window.innerWidth);
+  record('both pages and the member dialog fit a phone screen without sideways scrolling', memberFits && adminFits && dialogFits, { memberFits, adminFits, dialogFits });
 
   // Nobody signed in.
   const guest = await signedIn(browser);
   await guest.page.goto(FRONT + '/quota/');
   await guest.page.waitForSelector('#login:not([hidden])');
-  record('without a New API login the page asks to sign in and shows nothing', (await guest.page.$$('#cards .card')).length === 0, { note: await guest.page.textContent('#note') });
+  record('without a New API login the page asks to sign in and shows nothing', !(await guest.page.isVisible('#desk')) && (await guest.page.$$('#windows .win')).length === 0, { note: await guest.page.textContent('#note') });
 
   await browser.close();
   console.log('\n' + results.length + ' checks, ' + results.filter(p => !p).length + ' failed');

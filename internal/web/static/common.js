@@ -90,19 +90,6 @@ addEventListener('storage', e => {
   }
 });
 
-// Inside New API's own page (a custom menu entry shows this page in a frame) follow its light or dark theme.
-if (parent !== window) {
-  try {
-    const root = parent.document.documentElement;
-    const sync = () => {
-      document.documentElement.dataset.theme =
-        root.classList.contains('dark') ? 'dark' : root.classList.contains('light') ? 'light' : '';
-    };
-    sync();
-    new MutationObserver(sync).observe(root, {attributes: true, attributeFilter: ['class']});
-  } catch {}
-}
-
 // el builds an element: el('td', {class: 'num'}, '12') or el('tr', null, [td1, td2]).
 export function el(tag, attrs, children) {
   const node = document.createElement(tag);
@@ -132,11 +119,102 @@ export function units(text, unit) {
   return String(text).trim() === '' || !Number.isFinite(v) ? null : Math.round(v * unit);
 }
 
-// when shows an instant in the service's time zone.
+// when shows an instant in the service's time zone, for tables: 2026-01-02 00:00.
 export function when(value, zone, withSeconds) {
   if (!value) return '';
   return new Date(value).toLocaleString('sv-SE', {timeZone: zone}).slice(0, withSeconds ? 19 : 16);
 }
 
+const formats = new Map();
+const weekdays = {Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: '周五', Sat: '周六', Sun: '周日'};
+
+// fields splits an instant into the calendar fields of the service's time zone.
+function fields(value, zone) {
+  let format = formats.get(zone);
+  if (!format) {
+    formats.set(zone, format = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }));
+  }
+  const out = {};
+  for (const part of format.formatToParts(new Date(value))) out[part.type] = part.value;
+  return out;
+}
+
+// clock is the time of day: 21:59.
+export function clock(value, zone) {
+  const f = fields(value, zone);
+  return f.hour + ':' + f.minute;
+}
+
+// moment says an instant the way a person would: 1 月 2 日 00:00, with the year when it is far from now.
+export function moment(value, zone, now) {
+  const f = fields(value, zone);
+  const far = Math.abs(new Date(value) - new Date(now)) > 180 * 86400000;
+  return (far ? f.year + ' 年 ' : '') + f.month + ' 月 ' + f.day + ' 日 ' + f.hour + ':' + f.minute;
+}
+
+// dayKey groups instants by calendar day; dayTitle names that day.
+export function dayKey(value, zone) {
+  const f = fields(value, zone);
+  return f.year + '-' + f.month + '-' + f.day;
+}
+export function dayTitle(value, zone, now) {
+  const f = fields(value, zone), key = dayKey(value, zone);
+  const date = f.month + ' 月 ' + f.day + ' 日';
+  if (key === dayKey(now, zone)) return '今天 · ' + date;
+  if (key === dayKey(new Date(now) - 86400000, zone)) return '昨天 · ' + date;
+  return (f.year === fields(now, zone).year ? '' : f.year + ' 年 ') + date + ' ' + weekdays[f.weekday];
+}
+
+export const zoneName = zone => zone === 'Asia/Shanghai' ? '北京时间' : zone;
+
 export const periodNames = {none: '一次性', day: '每天', week: '每周', month: '每月'};
-export const kindNames = {opening: '开户', grant: '周期发放', adjust: '管理员调整', reset: '清零', usage: '使用', refund: '退款'};
+export const kindNames = {opening: '开通', grant: '发放', adjust: '调整', reset: '清零', usage: '使用', refund: '退款'};
+
+// tally reads a share: what is left, what it has used, out of how much, and where that puts it.
+// A share that carries its balance over holds more than one grant, so only this period's use counts
+// there; otherwise whatever is missing from the share counts, which also covers what was used before
+// this service took the share over. state is 'over' when a request would be refused right now
+// (nothing left, or expired), 'warn' when a tenth or less is left, '' otherwise.
+export function tally(share, balance, used, carry, expired) {
+  const left = expired ? 0 : balance;
+  const spent = Math.max(used, carry ? 0 : share - balance, 0);
+  const whole = Math.max(share, spent + Math.max(left, 0));
+  const state = expired || left <= 0 ? 'over' : whole > 0 && left * 10 <= whole ? 'warn' : '';
+  const word = expired ? '已到期' : state === 'over' ? '已用完' : state === 'warn' ? '快用完了' : '正常';
+  return {left, spent, whole, state, word};
+}
+
+// stamp prints a state as words; anything but the plain one is outlined in its colour.
+export function stamp(state, word) {
+  return el('b', {class: 'state' + (state ? ' is-' + state : '')}, word);
+}
+
+// meter is a 5px bar filled to a fraction between 0 and 1.
+export function meter(fraction, state, label) {
+  const fill = el('span');
+  fill.style.setProperty('--p', Math.round(Math.max(0, Math.min(1, fraction)) * 1000) / 10 + '%');
+  return el('span', {class: 'meter' + (state ? ' is-' + state : ''), role: 'img', 'aria-label': label}, fill);
+}
+
+// arm makes a button that removes something ask first: the first click turns it into the question,
+// a second click within four seconds runs it.
+export function arm(button, question, run) {
+  const idle = button.textContent;
+  let timer = 0;
+  const disarm = () => {
+    clearTimeout(timer);
+    timer = 0;
+    button.textContent = idle;
+    button.classList.remove('is-armed');
+  };
+  button.addEventListener('click', () => {
+    if (timer) { disarm(); run(); return; }
+    button.textContent = question;
+    button.classList.add('is-armed');
+    timer = setTimeout(disarm, 4000);
+  });
+  return button;
+}

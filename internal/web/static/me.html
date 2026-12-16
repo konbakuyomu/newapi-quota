@@ -3,30 +3,56 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>我的额度</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="static/app.css">
 </head>
 <body>
-  <header class="top">
+  <section class="slip gate" id="gate" role="status">
     <h1>我的额度</h1>
-    <span class="who" id="who"></span>
-    <a class="button" id="admin" href="admin" hidden>管理额度</a>
-    <button id="refresh" type="button">刷新</button>
-  </header>
-  <p class="note" id="note" role="status">正在查询额度…</p>
-  <a class="button" id="login" href="/" target="_top" hidden>前往 New API 登录</a>
-  <div class="cards" id="cards" aria-live="polite"></div>
-  <section class="block" id="history" hidden>
-    <header><h2>最近的流水</h2><span class="meta" id="updated"></span></header>
-    <div class="scroll">
-      <table>
-        <thead><tr><th>时间</th><th>分类</th><th>类型</th><th>模型或备注</th><th class="num">金额</th><th class="num">之后余额</th></tr></thead>
-        <tbody id="entries"></tbody>
-      </table>
+    <div class="gate-body">
+      <p id="note">正在查询…</p>
+      <a class="btn primary" id="login" href="/" hidden>去 New API 登录</a>
     </div>
-    <div class="body"><button id="more" type="button" hidden>更早的记录</button></div>
   </section>
+
+  <main class="desk" id="desk" hidden>
+    <aside class="slip balance" aria-label="额度">
+      <div class="bal-head">
+        <div>
+          <h1>我的额度</h1>
+          <p class="holder" id="who"></p>
+        </div>
+        <div class="bal-actions">
+          <a class="btn small quiet" id="admin" href="admin" hidden>管理</a>
+          <button class="btn small quiet" id="refresh" type="button">
+            <svg class="i-refresh" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.75v3h-3"/></svg>刷新
+          </button>
+        </div>
+      </div>
+      <div class="verdict" id="verdict" aria-live="polite">
+        <h2 class="verdict-title" id="verdict-title"></h2>
+        <p class="verdict-detail" id="verdict-detail"></p>
+      </div>
+      <div class="windows" id="windows"></div>
+      <div id="sum" hidden>
+        <div class="total"><span>合计剩余</span><b class="num" id="total"></b></div>
+        <p class="fine" id="fine">New API 的「钱包」显示的是这个合计。每一项只能用在它自己的模型上。</p>
+      </div>
+      <p class="synced" id="synced"></p>
+    </aside>
+
+    <section class="slip roll" aria-labelledby="roll-title">
+      <div class="roll-head">
+        <h2 id="roll-title">最近的记录</h2>
+        <p class="roll-scope" id="scope"></p>
+      </div>
+      <div class="lines" id="lines"></div>
+      <div class="roll-foot"><button class="btn small" id="more" type="button" hidden>更早的记录</button></div>
+    </section>
+  </main>
+
   <script type="module" src="static/me.js"></script>
 </body>
 </html>
