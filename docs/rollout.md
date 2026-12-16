@@ -19,6 +19,8 @@ docker exec -i <数据库容器> psql -U <属主> -d <库名> -v ON_ERROR_STOP=1
   -v role=newapi_quota -v password="$(openssl rand -hex 24)" < deploy/privileges.sql
 ```
 
+`<库名>` 以 New API 的 `SQL_DSN` 为准，它不一定是数据库容器的 `POSTGRES_DB`；在错的库里执行不会报错，只是服务启动时会说找不到 New API 的表。
+
 密码要记下来填进下一步的 `DATABASE_URL`。更稳妥的做法是先 `read -rs PW` 读进变量，两处都用 `$PW`，不让密码进命令历史。文件可以重复执行，重复执行会把角色的密码改成新给的那个。
 
 回退：`DROP SCHEMA quota CASCADE; DROP OWNED BY newapi_quota; DROP ROLE newapi_quota;`

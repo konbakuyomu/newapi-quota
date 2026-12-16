@@ -2,7 +2,13 @@
 # The pages must be served under New API's address: they identify the visitor by New API's login.
 # Only the pages port (8080) is proxied. The gate port (8081) must never be reachable from outside.
 
+# The pages send the visitor's New API access token in the Authorization header and need no cookie,
+# so New API's own cookies are kept away from the service.
+
 redir /quota /quota/ 308
 handle_path /quota/* {
-	reverse_proxy 127.0.0.1:8080
+	reverse_proxy 127.0.0.1:8080 {
+		header_up -Cookie
+		header_down -Set-Cookie
+	}
 }

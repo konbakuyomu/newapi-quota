@@ -4,6 +4,8 @@
 #   docker compose up -d --build
 #
 # The service joins the Docker network New API and its PostgreSQL are on, and reaches both by name.
+name: newapi-quota
+
 services:
   newapi-quota:
     build: ..
