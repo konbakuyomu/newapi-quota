@@ -31,9 +31,15 @@ type CategoryInput struct {
 }
 
 // change runs one administrator action: on current balances, in one transaction, with the category list read again after it.
-func (l *Ledger) change(ctx context.Context, do func(tx pgx.Tx, now time.Time) error) error {
+func (l *Ledger) change(ctx context.Context, do func(tx pgx.Tx, now time.Time, head int64) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// head is read before the tick, so the tick has entered every row up to it the old way and no row
+	// falls between the two: a channel that changes category loses none of its use.
+	head, err := l.head(ctx)
+	if err != nil {
+		return err
+	}
 	if err := l.tick(ctx); err != nil {
 		return err
 	}
@@ -42,7 +48,7 @@ func (l *Ledger) change(ctx context.Context, do func(tx pgx.Tx, now time.Time) e
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := do(tx, l.now()); err != nil {
+	if err := do(tx, l.now(), head); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -71,7 +77,7 @@ func (l *Ledger) SaveCategory(ctx context.Context, in CategoryInput) (id int, er
 	if in.Period != "none" {
 		in.Expires = nil
 	}
-	err = l.change(ctx, func(tx pgx.Tx, now time.Time) error {
+	err = l.change(ctx, func(tx pgx.Tx, now time.Time, head int64) error {
 		for _, ch := range in.Channels {
 			var other string
 			err := tx.QueryRow(ctx, `SELECT c.name FROM quota.category_channel cc JOIN quota.category c ON c.id = cc.category_id
@@ -134,12 +140,17 @@ func (l *Ledger) SaveCategory(ctx context.Context, in CategoryInput) (id int, er
 				}
 			}
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM quota.category_channel WHERE category_id = $1`, id); err != nil {
+		// A channel that stays keeps the row it joined at; one that joins now counts from the rows after head.
+		keep := make([]int32, len(in.Channels))
+		for i, ch := range in.Channels {
+			keep[i] = int32(ch)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM quota.category_channel WHERE category_id = $1 AND NOT (channel_id = ANY($2))`, id, keep); err != nil {
 			return err
 		}
 		for _, ch := range in.Channels {
-			if _, err := tx.Exec(ctx, `INSERT INTO quota.category_channel (channel_id, category_id) VALUES ($1, $2)
-				ON CONFLICT (channel_id) DO UPDATE SET category_id = EXCLUDED.category_id`, ch, id); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO quota.category_channel (channel_id, category_id, since_log_id) VALUES ($1, $2, $3)
+				ON CONFLICT (channel_id) DO NOTHING`, ch, id, head); err != nil {
 				return err
 			}
 		}
@@ -150,7 +161,7 @@ func (l *Ledger) SaveCategory(ctx context.Context, in CategoryInput) (id int, er
 
 // CloseCategory removes a category that no member holds a share of. Its history stays.
 func (l *Ledger) CloseCategory(ctx context.Context, id int) error {
-	return l.change(ctx, func(tx pgx.Tx, now time.Time) error {
+	return l.change(ctx, func(tx pgx.Tx, now time.Time, head int64) error {
 		var open int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM quota.account WHERE category_id = $1 AND closed_at IS NULL`, id).Scan(&open); err != nil {
 			return err
@@ -184,7 +195,7 @@ func (l *Ledger) OpenAccount(ctx context.Context, in AccountInput, actor int) (i
 	if in.Share < 0 {
 		return 0, Invalid("份额不能是负数")
 	}
-	err = l.change(ctx, func(tx pgx.Tx, now time.Time) error {
+	err = l.change(ctx, func(tx pgx.Tx, now time.Time, head int64) error {
 		cat := l.cats[in.CategoryID]
 		if cat == nil {
 			return Invalid("这个分类不存在")
@@ -203,8 +214,9 @@ func (l *Ledger) OpenAccount(ctx context.Context, in AccountInput, actor int) (i
 		} else if cat.Expires != nil && !now.Before(*cat.Expires) {
 			return Invalid("这个分类已经到期")
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO quota.account (category_id, user_id, share, period_no) VALUES ($1, $2, $3, $4) RETURNING id`,
-			a.CategoryID, a.UserID, a.Share, a.PeriodNo).Scan(&a.ID); err != nil {
+		a.Since = head // what the member used up to here was used without this share (see book)
+		if err := tx.QueryRow(ctx, `INSERT INTO quota.account (category_id, user_id, share, period_no, since_log_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			a.CategoryID, a.UserID, a.Share, a.PeriodNo, a.Since).Scan(&a.ID); err != nil {
 			return err
 		}
 		id = a.ID
@@ -259,7 +271,7 @@ func (l *Ledger) SetShare(ctx context.Context, accountID, share int64, actor int
 	if share < 0 {
 		return Invalid("份额不能是负数")
 	}
-	return l.change(ctx, func(tx pgx.Tx, now time.Time) error {
+	return l.change(ctx, func(tx pgx.Tx, now time.Time, head int64) error {
 		a, cat, err := l.openAccount(ctx, tx, accountID)
 		if err != nil {
 			return err
@@ -283,7 +295,7 @@ func (l *Ledger) Adjust(ctx context.Context, accountID, amount int64, note strin
 	if amount == 0 {
 		return Invalid("调整的数不能是 0")
 	}
-	return l.change(ctx, func(tx pgx.Tx, now time.Time) error {
+	return l.change(ctx, func(tx pgx.Tx, now time.Time, head int64) error {
 		a, _, err := l.openAccount(ctx, tx, accountID)
 		if err != nil {
 			return err
@@ -295,7 +307,7 @@ func (l *Ledger) Adjust(ctx context.Context, accountID, amount int64, note strin
 
 // CloseAccount takes a member's share away: what is left of the balance leaves his wallet too.
 func (l *Ledger) CloseAccount(ctx context.Context, accountID int64, actor int) error {
-	return l.change(ctx, func(tx pgx.Tx, now time.Time) error {
+	return l.change(ctx, func(tx pgx.Tx, now time.Time, head int64) error {
 		a, _, err := l.openAccount(ctx, tx, accountID)
 		if err != nil {
 			return err

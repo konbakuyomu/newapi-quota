@@ -48,7 +48,8 @@ type Ledger struct {
 	mu        sync.Mutex
 	cats      map[int]*Category
 	byChannel map[int]*Category
-	nextRoll  time.Time // earliest period boundary or expiry still ahead; zero: look again
+	since     map[int]int64 // per channel: New API's last log id when it joined its category
+	nextRoll  time.Time     // earliest period boundary or expiry still ahead; zero: look again
 	lastScan  time.Time
 	holds     map[holdKey][]time.Time
 	ended     *recent
@@ -77,6 +78,7 @@ type Account struct {
 	Balance    int64     `json:"balance"`
 	PeriodNo   int       `json:"-"`
 	CreatedAt  time.Time `json:"created_at"`
+	Since      int64     `json:"-"` // New API's last log id when the share was opened
 }
 
 func Open(ctx context.Context, db, src *pgxpool.Pool, opt Options) (*Ledger, error) {
@@ -213,9 +215,33 @@ func (l *Ledger) reload(ctx context.Context) error {
 		}
 		cats[c.ID] = c
 	}
-	l.cats, l.byChannel, l.nextRoll = cats, byChannel, time.Time{}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	since := map[int]int64{}
+	joined, err := l.db.Query(ctx, `SELECT channel_id, since_log_id FROM quota.category_channel`)
+	if err != nil {
+		return err
+	}
+	defer joined.Close()
+	for joined.Next() {
+		var ch int32
+		var id int64
+		if err := joined.Scan(&ch, &id); err != nil {
+			return err
+		}
+		since[int(ch)] = id
+	}
+	l.cats, l.byChannel, l.since, l.nextRoll = cats, byChannel, since, time.Time{}
 	l.autoHold = map[int]cachedHold{}
-	return rows.Err()
+	return joined.Err()
+}
+
+// head is the id of New API's newest log row. What a channel or a member used up to it was used before
+// a change made now: before the channel joined its category, before the member had the share.
+func (l *Ledger) head(ctx context.Context) (id int64, err error) {
+	err = l.src.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM logs`).Scan(&id)
+	return id, err
 }
 
 // Tick brings the ledger up to date: new log rows are booked and periods that ended are rolled over.
@@ -262,8 +288,8 @@ func (l *Ledger) tick(ctx context.Context) error {
 		for _, r := range rows {
 			from = r.id
 			cat := l.byChannel[r.channel]
-			if cat == nil {
-				continue
+			if cat == nil || r.id <= l.since[r.channel] {
+				continue // no category's channel, or not yet when the row was written
 			}
 			fresh, m, err := l.book(ctx, tx, cat, r)
 			if err != nil {
@@ -352,7 +378,8 @@ func (l *Ledger) book(ctx context.Context, tx pgx.Tx, cat *Category, r logRow) (
 	if err != nil {
 		return false, false, err
 	}
-	if a == nil {
+	if a == nil || r.id <= a.Since {
+		// No share, or none yet when the row was written: the wallet as it then was paid for it.
 		_, err = tx.Exec(ctx, `INSERT INTO quota.stray (log_id, category_id, user_id, channel_id, amount, model, at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`, r.id, cat.ID, r.user, r.channel, -amount, r.model, r.at)
 		return true, false, err
@@ -369,9 +396,9 @@ func (l *Ledger) book(ctx context.Context, tx pgx.Tx, cat *Category, r logRow) (
 // account returns the member's open share of a category, locked for this transaction; nil if he has none.
 func (l *Ledger) account(ctx context.Context, tx pgx.Tx, category, user int) (*Account, error) {
 	a := &Account{}
-	err := tx.QueryRow(ctx, `SELECT id, category_id, user_id, share, balance, period_no, created_at FROM quota.account
+	err := tx.QueryRow(ctx, `SELECT id, category_id, user_id, share, balance, period_no, created_at, since_log_id FROM quota.account
 		WHERE category_id = $1 AND user_id = $2 AND closed_at IS NULL FOR UPDATE`, category, user).
-		Scan(&a.ID, &a.CategoryID, &a.UserID, &a.Share, &a.Balance, &a.PeriodNo, &a.CreatedAt)
+		Scan(&a.ID, &a.CategoryID, &a.UserID, &a.Share, &a.Balance, &a.PeriodNo, &a.CreatedAt, &a.Since)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

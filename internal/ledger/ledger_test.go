@@ -233,11 +233,79 @@ func TestHistoryBeforeTheFirstStartIsNotBilled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &bench{t, l, db, &clock{time.Now()}, ctx}
+	c := &clock{time.Now()}
+	l.now = c.now
+	b := &bench{t, l, db, c, ctx}
 	cat := b.category(CategoryInput{Name: "GPT", Channels: []int{17}})
 	acc := b.account(cat, 5, 1_000_000)
+	b.c.forward(2 * time.Second) // the last rows are read again from here on
 	b.tick()
 	same(t, "balance", b.balance(acc), 1_000_000)
+	same(t, "entries", b.entries(acc), "opening 1000000")
+	same(t, "stray", b.number(`SELECT count(*) FROM quota.stray`), 0)
+}
+
+// What a member used before he had a share, or before the channel was in a category, was paid from his
+// wallet as it then was. The share he is given later starts whole: a balance taken over from the wallet
+// would otherwise be charged twice.
+func TestUseBeforeAShareIsNotChargedToIt(t *testing.T) {
+	b := start(t)
+	b.use(5, 17, 111) // no category has the channel yet
+	b.tick()
+	cat := b.category(CategoryInput{Name: "DeepSeek", Channels: []int{17}})
+	b.c.forward(2 * time.Second)
+	b.tick()
+	same(t, "before the channel was in a category: stray", b.number(`SELECT count(*) FROM quota.stray`), 0)
+
+	b.use(5, 17, 222) // the category has the channel, the member has no share
+	b.c.forward(2 * time.Second)
+	b.tick()
+	same(t, "without a share: stray", b.list(`SELECT user_id || ' ' || amount FROM quota.stray`), "5 222")
+
+	late := b.use(5, 17, 333) // made before the share, read only after it
+	if _, err := b.db.Exec(b.ctx, `UPDATE logs SET type = 0 WHERE id = $1`, late); err != nil {
+		t.Fatal(err)
+	}
+	acc := b.account(cat, 5, 1000)
+	if _, err := b.db.Exec(b.ctx, `UPDATE logs SET type = 2 WHERE id = $1`, late); err != nil {
+		t.Fatal(err)
+	}
+	b.c.forward(2 * time.Second)
+	b.tick()
+	same(t, "balance right after the share", b.balance(acc), 1000)
+	same(t, "made before the share: stray", b.list(`SELECT user_id || ' ' || amount FROM quota.stray ORDER BY log_id`), "5 222, 5 333")
+
+	b.use(5, 17, 100)
+	b.c.forward(2 * time.Second)
+	b.tick()
+	same(t, "balance after use", b.balance(acc), 900)
+	same(t, "entries", b.entries(acc), "opening 1000, usage -100")
+
+	// A channel that joins the category later: only what follows counts.
+	b.use(5, 18, 444)
+	b.tick()
+	b.category(CategoryInput{ID: cat, Name: "DeepSeek", Channels: []int{17, 18}})
+	b.c.forward(2 * time.Second)
+	b.tick()
+	same(t, "balance after the channel joined", b.balance(acc), 900)
+	b.use(5, 18, 50)
+	b.use(5, 17, 50) // the channel that was there all along keeps counting
+	b.c.forward(2 * time.Second)
+	b.tick()
+	same(t, "balance after use on both channels", b.balance(acc), 800)
+
+	// A channel that leaves counts no more; in another category it starts from there.
+	b.category(CategoryInput{ID: cat, Name: "DeepSeek", Channels: []int{17}})
+	b.use(5, 18, 70)
+	b.tick()
+	other := b.category(CategoryInput{Name: "Other", Channels: []int{18}})
+	acc2 := b.account(other, 5, 500)
+	b.use(5, 18, 20)
+	b.c.forward(2 * time.Second)
+	b.tick()
+	same(t, "the first category after the channel left", b.balance(acc), 800)
+	same(t, "the second category", b.balance(acc2), 480)
+	same(t, "stray at the end", b.number(`SELECT count(*) FROM quota.stray`), 2)
 }
 
 func TestARowCommittedLateIsStillBooked(t *testing.T) {

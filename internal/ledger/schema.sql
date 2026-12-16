@@ -24,9 +24,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS category_name ON quota.category (name) WHERE c
 
 -- A channel belongs to one category at most.
 CREATE TABLE IF NOT EXISTS quota.category_channel (
-  channel_id  integer PRIMARY KEY,
-  category_id integer NOT NULL REFERENCES quota.category (id) ON DELETE CASCADE
+  channel_id   integer PRIMARY KEY,
+  category_id  integer NOT NULL REFERENCES quota.category (id) ON DELETE CASCADE,
+  since_log_id bigint NOT NULL DEFAULT 0  -- New API's last log id when the channel joined: rows up to it are not this category's
 );
+ALTER TABLE quota.category_channel ADD COLUMN IF NOT EXISTS since_log_id bigint NOT NULL DEFAULT 0;
 
 -- One member's share of one category.
 CREATE TABLE IF NOT EXISTS quota.account (
@@ -37,8 +39,10 @@ CREATE TABLE IF NOT EXISTS quota.account (
   balance     bigint NOT NULL DEFAULT 0,           -- below zero after an overshoot
   period_no   integer NOT NULL DEFAULT 0,          -- last period granted, counted from the category anchor
   closed_at   timestamptz,
-  created_at  timestamptz NOT NULL DEFAULT now()
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  since_log_id bigint NOT NULL DEFAULT 0           -- New API's last log id when the share was opened: rows up to it were used without it
 );
+ALTER TABLE quota.account ADD COLUMN IF NOT EXISTS since_log_id bigint NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS account_open ON quota.account (category_id, user_id) WHERE closed_at IS NULL;
 
 -- Every change of a balance, in order. The balance column of account is the sum of these.

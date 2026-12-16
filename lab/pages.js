@@ -95,6 +95,7 @@ async function signedIn(browser, username, password) {
   await member.page.waitForSelector('#cards .card');
   const cards = await member.page.$$eval('#cards .card .name', nodes => nodes.map(n => n.firstChild.textContent));
   const adminLink = await member.page.isVisible('#admin');
+  await member.page.waitForSelector('#entries tr'); // the journal is fetched after the cards
   const rows = await member.page.$$eval('#entries tr', r => r.length);
   record('the member page shows his own categories and journal, and no way into the administration', cards.includes('GPT') && cards.includes('Gemini') && !adminLink && rows > 3, { cards, journal_rows: rows });
   await member.page.screenshot({ path: path.join(RUN, 'member.png'), fullPage: true });
