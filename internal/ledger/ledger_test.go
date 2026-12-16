@@ -398,6 +398,37 @@ func TestAMonthlyShareIsGrantedOnTheSameDayEachMonth(t *testing.T) {
 	same(t, "two periods later", b.entries(acc), "opening 15700000, usage -700000, reset -15000000, grant 15700000, reset -15700000, grant 15700000, reset -15700000, grant 15700000")
 }
 
+// One member, three categories, three calendars: a share that is never granted again, one every seven
+// days, one every month. None of them moves another.
+func TestEachCategoryKeepsItsOwnCalendar(t *testing.T) {
+	b := start(t) // Wednesday 2026-12-16, 10:00
+	monday := time.Date(2026, 12, 14, 0, 0, 0, 0, shanghai)
+	second := time.Date(2026, 12, 2, 0, 0, 0, 0, shanghai)
+	once := b.account(b.category(CategoryInput{Name: "DeepSeek", Channels: []int{17}}), 5, 100)
+	weekly := b.account(b.category(CategoryInput{Name: "GPT", Channels: []int{30}, Period: "week", Anchor: &monday}), 5, 100)
+	monthly := b.account(b.category(CategoryInput{Name: "Gemini", Channels: []int{19}, Period: "month", Anchor: &second}), 5, 100)
+	for _, channel := range []int{17, 30, 19} {
+		b.use(5, channel, 40)
+	}
+	balances := func() string {
+		b.tick()
+		return fmt.Sprint(b.balance(once), b.balance(weekly), b.balance(monthly))
+	}
+
+	b.c.t = time.Date(2026, 12, 20, 23, 59, 0, 0, shanghai)
+	same(t, "a minute before the seventh day ends", balances(), "60 60 60")
+	b.c.t = time.Date(2026, 12, 21, 0, 0, 1, 0, shanghai)
+	same(t, "seven days after its start: the weekly one only", balances(), "60 100 60")
+	b.use(5, 30, 10)
+	b.c.t = time.Date(2027, 1, 1, 23, 59, 0, 0, shanghai)
+	same(t, "the weekly one again on the 28th; the monthly one not yet", balances(), "60 100 60")
+	b.c.t = time.Date(2027, 1, 2, 0, 0, 1, 0, shanghai)
+	same(t, "a month after its start: the monthly one", balances(), "60 100 100")
+	same(t, "the one-time share was never touched", b.entries(once), "opening 100, usage -40")
+	same(t, "the weekly share", b.entries(weekly), "opening 100, usage -40, reset -60, grant 100, usage -10, reset -90, grant 100")
+	same(t, "the monthly share", b.entries(monthly), "opening 100, usage -40, reset -60, grant 100")
+}
+
 func TestAOneTimeShareEndsAtItsExpiry(t *testing.T) {
 	b := start(t)
 	end := b.c.t.Add(time.Hour)

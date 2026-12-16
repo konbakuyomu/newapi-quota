@@ -19,7 +19,7 @@
 
 | 一组检查 | 数量 | 结果 |
 | --- | --- | --- |
-| 账本的测试（`go test ./internal/ledger/`，连真实 PostgreSQL） | 20 | 全部通过 |
+| 账本的测试（`go test ./internal/ledger/`，连真实 PostgreSQL） | 21 | 全部通过 |
 | 端到端（`lab/checks.py`，真实的 New API） | 21 | 全部通过 |
 | 页面（`lab/pages.js`，真实浏览器） | 11 | 全部通过 |
 | 容器镜像 | 1 | 构建并在实验环境里运行通过，见下 |
