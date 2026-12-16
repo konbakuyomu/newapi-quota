@@ -1,0 +1,8 @@
+# Inside the site block of New API's own address, before its reverse_proxy.
+# The pages must be served under New API's address: they identify the visitor by New API's login.
+# Only the pages port (8080) is proxied. The gate port (8081) must never be reachable from outside.
+
+redir /quota /quota/ 308
+handle_path /quota/* {
+	reverse_proxy 127.0.0.1:8080
+}

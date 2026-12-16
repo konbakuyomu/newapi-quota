@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>额度管理</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+  <header class="top">
+    <h1>额度管理</h1>
+    <span class="who" id="who"></span>
+    <a class="button" href="./">我的额度</a>
+    <button id="new-category" type="button" class="primary" hidden>新建分类</button>
+    <button id="refresh" type="button">刷新</button>
+  </header>
+  <p class="note" id="note" role="status">正在读取…</p>
+  <a class="button" id="login" href="/" target="_top" hidden>前往 New API 登录</a>
+  <div id="alerts"></div>
+  <div id="categories"></div>
+  <section class="block" id="wallets" hidden>
+    <header><h2>钱包对照</h2><span class="meta">成员在 New API 的钱包应当等于他各分类余额之和；差额说明钱包里有这套额度之外的钱，或有变更还没推送</span></header>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>成员</th><th class="num">各分类余额之和</th><th class="num">New API 钱包</th><th class="num">待推送</th><th class="num">差额</th></tr></thead>
+        <tbody id="wallet-rows"></tbody>
+      </table>
+    </div>
+  </section>
+  <p class="note" id="foot"></p>
+
+  <dialog id="category-dialog">
+    <form method="dialog" id="category-form">
+      <h2 id="category-title">新建分类</h2>
+      <label class="field">名称<input type="text" name="name" maxlength="40" required></label>
+      <div class="field"><span>这个分类包含的渠道（渠道本身仍在 New API 的「渠道管理」里维护）</span>
+        <div class="channels" id="channel-list"></div></div>
+      <div class="row2">
+        <label class="field">发放方式<select name="period">
+          <option value="none">一次性</option><option value="day">每天</option><option value="week">每周</option><option value="month">每月</option>
+        </select></label>
+        <label class="field" id="anchor-field">第一个周期从何时开始<input type="datetime-local" name="anchor"></label>
+        <label class="field" id="expires-field">到期时间（可不填）<input type="datetime-local" name="expires"></label>
+      </div>
+      <label class="check" id="carry-field"><input type="checkbox" name="carry"><span>没用完的余额结转到下一期（不勾：每期重置为份额）</span></label>
+      <div class="row2">
+        <label class="field">总额度（美元，0 表示不设上限）<input type="number" name="total" min="0" step="any" value="0"></label>
+        <label class="field">每个进行中的请求预留（美元，0 表示自动）<input type="number" name="hold" min="0" step="any" value="0"></label>
+      </div>
+      <p class="help">成员份额之和不能超过总额度。预留用来防止同时发出的多个请求一起超支；自动时取这个分类最近 50 次请求里最贵的一次。</p>
+      <p class="error" id="category-error"></p>
+      <div class="buttons"><button type="button" data-close>取消</button><button type="submit" class="primary">保存</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="account-dialog">
+    <form method="dialog" id="account-form">
+      <h2 id="account-title">添加成员</h2>
+      <label class="field">成员<select name="user" required></select></label>
+      <div class="row2">
+        <label class="field" id="share-label">份额（美元）<input type="number" name="share" min="0" step="any" required></label>
+        <label class="field">开户余额（美元，不填等于份额）<input type="number" name="opening" step="any"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="in_wallet"><span>这笔开户余额已经在成员的 New API 钱包里（接管原有额度时勾选，钱包不会再加一次）</span></label>
+      <p class="error" id="account-error"></p>
+      <div class="buttons"><button type="button" data-close>取消</button><button type="submit" class="primary">添加</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="amount-dialog">
+    <form method="dialog" id="amount-form">
+      <h2 id="amount-title"></h2>
+      <p class="help" id="amount-help"></p>
+      <label class="field"><span id="amount-label"></span><input type="number" name="amount" step="any" required></label>
+      <label class="field" id="amount-note-field">备注<input type="text" name="note" maxlength="200"></label>
+      <p class="error" id="amount-error"></p>
+      <div class="buttons"><button type="button" data-close>取消</button><button type="submit" class="primary">确定</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="entries-dialog" class="wide">
+    <div class="pane">
+      <h2 id="entries-title"></h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>时间</th><th>类型</th><th>模型或备注</th><th class="num">金额</th><th class="num">之后余额</th><th>操作人</th></tr></thead>
+          <tbody id="entries"></tbody>
+        </table>
+      </div>
+      <div class="buttons"><button type="button" id="entries-more" hidden>更早的记录</button><button type="button" data-close>关闭</button></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="static/admin.js"></script>
+</body>
+</html>

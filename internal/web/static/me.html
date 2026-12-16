@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>我的额度</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+  <header class="top">
+    <h1>我的额度</h1>
+    <span class="who" id="who"></span>
+    <a class="button" id="admin" href="admin" hidden>管理额度</a>
+    <button id="refresh" type="button">刷新</button>
+  </header>
+  <p class="note" id="note" role="status">正在查询额度…</p>
+  <a class="button" id="login" href="/" target="_top" hidden>前往 New API 登录</a>
+  <div class="cards" id="cards" aria-live="polite"></div>
+  <section class="block" id="history" hidden>
+    <header><h2>最近的流水</h2><span class="meta" id="updated"></span></header>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>时间</th><th>分类</th><th>类型</th><th>模型或备注</th><th class="num">金额</th><th class="num">之后余额</th></tr></thead>
+        <tbody id="entries"></tbody>
+      </table>
+    </div>
+    <div class="body"><button id="more" type="button" hidden>更早的记录</button></div>
+  </section>
+  <script type="module" src="static/me.js"></script>
+</body>
+</html>

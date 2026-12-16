@@ -1,0 +1,21 @@
+# The quota service beside New API. On the server, in this directory:
+#
+#   cp env.example .env && chmod 600 .env     # then fill it in
+#   docker compose up -d --build
+#
+# The service joins the Docker network New API and its PostgreSQL are on, and reaches both by name.
+services:
+  newapi-quota:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    networks: [newapi]
+    ports:
+      # The pages (8080). Publish them only on the address your reverse proxy reaches, never on a public one.
+      - "${PAGES_BIND:-127.0.0.1:8080}:8080"
+    # The gate (8081) is not published: New API calls it as http://newapi-quota:8081 on the shared network.
+
+networks:
+  newapi:
+    external: true
+    name: ${NEWAPI_NETWORK:?set NEWAPI_NETWORK in .env to the Docker network New API is on}
