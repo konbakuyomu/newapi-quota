@@ -151,7 +151,6 @@ select.input { padding-right: 4px; }
 .total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 3px double var(--text); }
 .total span { font-weight: 600; }
 .total b { font-size: 1.75rem; font-weight: 700; letter-spacing: -.01em; }
-.fine { margin-top: 6px; font-size: .75rem; color: var(--text-3); text-wrap: pretty; }
 .synced { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--rule); font-size: .75rem; color: var(--text-3); }
 
 .roll { min-width: 0; padding: 20px 0 0; }
@@ -189,7 +188,6 @@ select.input { padding-right: 4px; }
 .facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin-top: 10px; padding: 12px 0; border-top: 1px dashed var(--rule); }
 .empty-blk { padding-bottom: 18px; }
 .empty-blk h2 { font-size: 1.125rem; font-weight: 700; }
-.empty-blk p { margin-top: 4px; color: var(--text-2); }
 .facts dt { font-size: .75rem; font-weight: 600; color: var(--text-3); }
 .facts dd { margin-top: 1px; overflow-wrap: anywhere; }
 
@@ -217,10 +215,10 @@ table.shares td { overflow-wrap: anywhere; }
 .dim { color: var(--text-3); }
 .mono { font-family: var(--figures); font-weight: 700; overflow-wrap: anywhere; }
 
-/* What needs the administrator: a verdict in bold, one line on what to do, then the items. */
+/* What needs the administrator: its name, how much, then the items. */
 .notice { padding: 14px 22px 6px; border-left: 3px solid var(--warn); }
-.notice h2 { font-size: 1rem; font-weight: 700; }
-.notice > p { margin-top: 2px; font-size: .8125rem; color: var(--text-2); }
+.notice h2 { display: flex; align-items: baseline; gap: 10px; font-size: 1rem; font-weight: 700; }
+.notice h2 span { font-family: var(--figures); font-size: .8125rem; font-weight: 400; color: var(--text-2); }
 .notice .scroll { margin-top: 10px; }
 .notice .btn + .btn { margin-left: 6px; }
 
@@ -231,7 +229,6 @@ details.fold > summary::before { content: "+"; width: 10px; font-family: var(--f
 details.fold[open] > summary::before { content: "\2212"; }
 details.fold > summary h2 { font-size: 1rem; font-weight: 700; }
 details.fold > summary span { font-size: .8125rem; color: var(--text-2); }
-details.fold > .fine { margin: -6px 0 10px; }
 details.fold > .scroll { padding-bottom: 8px; }
 .foot { font-size: .75rem; color: var(--text-3); }
 
@@ -249,6 +246,7 @@ dialog::backdrop { background: rgba(16, 17, 19, .5); }
 .section > h3 { font-size: .8125rem; font-weight: 700; }
 .field { display: grid; gap: 6px; font-size: .8125rem; font-weight: 600; }
 .field > small, .help { font-size: .75rem; font-weight: 400; color: var(--text-3); text-wrap: pretty; }
+.help:empty { display: none; }
 .check { display: flex; align-items: baseline; gap: 8px; font-size: .8125rem; }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .inline { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }

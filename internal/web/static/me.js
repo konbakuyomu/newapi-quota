@@ -12,9 +12,9 @@ function win(c) {
   const foot = [];
   if (c.expired) foot.push('已在 ' + at(c.period_end) + ' 到期');
   else if (c.period === 'none') foot.push(c.period_end ? at(c.period_end) + ' 到期' : '长期有效');
-  else if (c.carry) foot.push(at(c.period_end) + ' 再发 ' + usd(c.share) + '，没用完的留到下一期');
+  else if (c.carry) foot.push(at(c.period_end) + ' 发放 ' + usd(c.share) + ' · 余额结转');
   else foot.push(at(c.period_end) + ' 重置为 ' + usd(c.share));
-  if (c.in_flight > 0) foot.push('有 ' + c.in_flight + ' 个请求进行中，结束后按实际用量扣');
+  if (c.in_flight > 0) foot.push(c.in_flight + ' 个请求进行中');
   return el('section', {class: 'win' + (t.state ? ' is-' + t.state : '')}, [
     el('div', {class: 'win-top'}, [el('h3', {class: 'win-title'}, c.name), stamp(t.state, t.word)]),
     el('div', {class: 'win-figs num'}, [
@@ -29,17 +29,17 @@ function win(c) {
 
 // The headline answers "can I use it now", leading with whatever is refused first.
 function verdict(list) {
-  if (!list.length) return ['', '还没有额度', '管理员给你发放之后，会显示在这里。'];
+  if (!list.length) return ['', '还没有额度', ''];
   const read = list.map(c => ({c, ...tally(c.share, c.balance, c.used, c.carry, c.expired)}));
   const over = read.filter(r => r.state === 'over'), warn = read.filter(r => r.state === 'warn');
   const name = rows => rows.length === 1 && list.length > 1 ? '「' + rows[0].c.name + '」' : rows.length === list.length ? '额度' : rows.length + ' 项额度';
   if (over.length) {
     const word = over.every(r => r.c.expired) ? '已到期' : list.length > 1 && over.length === list.length ? '都用完了' : '用完了';
-    if (over.length < list.length) return ['over', name(over) + word, '其余的可以照常使用。'];
+    if (over.length < list.length) return ['over', name(over) + word, ''];
     const back = over.filter(r => r.c.period !== 'none').map(r => r.c.period_end).sort()[0];
-    return ['over', name(over) + word, back ? at(back) + ' 恢复。' : '需要更多额度，请联系管理员。'];
+    return ['over', name(over) + word, back ? at(back) + ' 恢复' : ''];
   }
-  if (warn.length) return ['warn', name(warn) + '快用完了', warn.length === 1 ? '还剩 ' + usd(warn[0].left) + '。' : ''];
+  if (warn.length) return ['warn', name(warn) + '快用完了', ''];
   return ['', '现在可以使用', ''];
 }
 
@@ -87,9 +87,8 @@ function show(doc) {
   byId('windows').hidden = !list.length;
   byId('sum').hidden = list.length < 2;
   byId('total').textContent = usd(list.reduce((sum, c) => sum + (c.expired ? 0 : c.balance), 0));
-  byId('fine').hidden = doc.admin; // an administrator's wallet usually holds other money too
   byId('synced').textContent = '更新于 ' + clock(doc.now, zone);
-  byId('scope').textContent = '时间为' + zoneName(zone);
+  byId('scope').textContent = zoneName(zone);
   byId('gate').hidden = true;
   byId('desk').hidden = false;
 }
@@ -113,9 +112,9 @@ async function refresh() {
     show(doc);
     await history(0);
   } catch (e) {
-    if (e === loginNeeded) gate('登录 New API 之后，就能看到自己的额度。', true);
-    else if (byId('desk').hidden) gate(e.message || '暂时查不到，请稍后再试。', false);
-    else byId('synced').textContent = '没有刷新成功：' + (e.message || '请稍后再试');
+    if (e === loginNeeded) gate('请先登录 New API', true);
+    else if (byId('desk').hidden) gate(e.message || '暂时查不到', false);
+    else byId('synced').textContent = '刷新失败' + (e.message ? '：' + e.message : '');
   } finally {
     busy = false;
     button.disabled = false;
@@ -124,7 +123,7 @@ async function refresh() {
 }
 
 button.addEventListener('click', refresh);
-byId('more').addEventListener('click', () => history(oldest).catch(e => { byId('synced').textContent = '没有读到更早的记录：' + (e.message || '请稍后再试'); }));
+byId('more').addEventListener('click', () => history(oldest).catch(e => { byId('synced').textContent = '读取失败' + (e.message ? '：' + e.message : ''); }));
 onAccountChange(() => { gate('正在核对当前账号…', false); refresh(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 refresh();

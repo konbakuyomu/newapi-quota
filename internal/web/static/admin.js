@@ -35,9 +35,9 @@ async function load() {
     channels = new Map(data.channels.map(c => [c.id, c]));
     render();
   } catch (e) {
-    if (e === loginNeeded) gate('用管理员账号登录 New API 之后，再打开这个页面。', true);
-    else if (byId('page').hidden) gate(e.message || '暂时读不到，请稍后再试。', false);
-    else pageError.textContent = '没有刷新成功：' + (e.message || '请稍后再试');
+    if (e === loginNeeded) gate('请用管理员账号登录 New API', true);
+    else if (byId('page').hidden) gate(e.message || '暂时读不到', false);
+    else pageError.textContent = '刷新失败' + (e.message ? '：' + e.message : '');
   } finally {
     button.disabled = false;
     button.classList.remove('is-syncing');
@@ -54,7 +54,7 @@ async function act(path, options, errorNode = pageError) {
   try {
     await api(path, options);
   } catch (e) {
-    errorNode.textContent = e === loginNeeded ? '登录已失效，请重新登录 New API。' : e.message || '没有成功';
+    errorNode.textContent = e === loginNeeded ? '登录已失效' : e.message || '没有成功';
     return false;
   }
   if (loading) await loading; // one that started before the change has not seen it
@@ -68,7 +68,6 @@ function render() {
   renderAlerts();
   byId('categories').replaceChildren(...(data.categories.length ? data.categories.map(categorySlip) : [el('section', {class: 'slip blk empty-blk'}, [
     el('h2', null, '还没有分类'),
-    el('p', null, '点「新建分类」，选上渠道，再给成员分份额。'),
   ])]));
   renderWallets();
   byId('foot').textContent = 'New API ' + (data.newapi_version || '') + ' · 已读到日志 #' + data.cursor +
@@ -78,7 +77,7 @@ function render() {
   if (byId('member-dialog').open) fillMember();
 }
 
-// What needs the administrator comes first: the verdict, one line on what to do, then the items.
+// What needs the administrator comes first: a name for it, how much, then the items.
 function renderAlerts() {
   const out = [];
   const failed = data.wallet_ops.filter(op => op.state === 'failed');
@@ -96,8 +95,7 @@ function renderAlerts() {
       ]));
     }
     out.push(el('section', {class: 'slip notice'}, [
-      el('h2', null, '有 ' + failed.length + ' 笔钱包变更没有推过去'),
-      el('p', null, '账本里的余额已经改了，成员的钱包还没跟上。排除原因后点重试；放弃的话，钱包会和账本差这一笔。'),
+      el('h2', null, ['钱包同步失败', el('span', null, failed.length + ' 笔')]),
       table([th('成员'), th('应变更', 'num'), th('原因', 'hide-narrow'), th('')], body),
     ]));
   }
@@ -114,8 +112,7 @@ function renderAlerts() {
       ]));
     }
     out.push(el('section', {class: 'slip notice'}, [
-      el('h2', null, '有人没有份额，却用了分类里的渠道'),
-      el('p', null, '多半是这个渠道还没选上「额度闸门」。这些用量只从他的钱包扣，没有记到任何份额。'),
+      el('h2', null, ['无份额用量', el('span', null, usd(data.stray.reduce((sum, s) => sum + s.amount, 0)))]),
       table([th('成员'), th('分类'), th('请求', 'num hide-narrow'), th('金额', 'num'), th('最近一次', 'num hide-narrow')], body),
     ]));
   }
@@ -126,12 +123,12 @@ function categorySlip(c) {
   const gone = expired(c);
   const facts = el('dl', {class: 'facts'});
   const fact = (k, v) => facts.append(el('div', null, [el('dt', null, k), el('dd', null, v)]));
-  fact('渠道', c.channels.length ? c.channels.map(channelName).join('、') : '还没有选');
-  if (c.period === 'none') fact('发放', '一次性' + (c.expires ? '' : '，长期有效'));
-  else fact('发放', periodNames[c.period] + (c.carry ? '发放，余额留到下一期' : '重置'));
+  fact('渠道', c.channels.length ? c.channels.map(channelName).join('、') : '未选');
+  if (c.period === 'none') fact('发放', '一次性' + (c.expires ? '' : ' · 长期有效'));
+  else fact('发放', periodNames[c.period] + (c.carry ? ' · 结转' : ' · 重置'));
   if (c.period !== 'none') fact(c.carry ? '下次发放' : '下次重置', at(c.period_end));
   else if (c.expires) fact(gone ? '已到期' : '到期', at(c.expires));
-  fact('已分给成员', usd(c.granted) + (c.total ? ' / ' + usd(c.total) : '（不设上限）'));
+  fact('已分配', usd(c.granted) + (c.total ? ' / ' + usd(c.total) : ''));
 
   const body = el('tbody');
   for (const a of c.accounts) {
@@ -146,7 +143,7 @@ function categorySlip(c) {
       el('td', {class: 'act'}, el('button', {class: 'btn small', type: 'button', onclick: () => openMember(c, a)}, '管理')),
     ]));
   }
-  if (!c.accounts.length) body.append(el('tr', null, el('td', {class: 'empty', colspan: 7}, '还没有成员。点「添加成员」给他一份。')));
+  if (!c.accounts.length) body.append(el('tr', null, el('td', {class: 'empty', colspan: 7}, '还没有成员')));
 
   return el('section', {class: 'slip blk', 'data-category': c.name}, [
     el('div', {class: 'blk-head'}, [
@@ -180,7 +177,7 @@ function renderWallets() {
     ]));
   }
   byId('wallet-rows').replaceChildren(...rows);
-  byId('wallet-summary').textContent = short ? short + ' 人的钱包比账本少' : extra ? extra + ' 人的钱包里有额度之外的钱' : '全部一致';
+  byId('wallet-summary').textContent = short ? short + ' 人偏少' : extra ? extra + ' 人偏多' : '一致';
   byId('wallets').hidden = rows.length === 0;
 }
 
@@ -319,8 +316,7 @@ function fillMember() {
     el('div', null, [el('dt', null, '状态'), el('dd', null, stamp(t.state, t.word))]),
     fact('剩余', usd(a.balance)), fact('份额', usd(a.share)), fact('已用', usd(t.spent)),
   );
-  byId('member-remove-help').textContent = a.balance > 0
-    ? '移除成员时，剩下的 ' + usd(a.balance) + ' 会同时从他的 New API 钱包里扣掉。记录保留。' : '移除成员后，记录保留。';
+  byId('member-remove-help').textContent = a.balance > 0 ? '移除会从他的钱包扣回 ' + usd(a.balance) : '';
 }
 
 function saved(id, text) {
@@ -334,7 +330,7 @@ byId('share-form').addEventListener('submit', async event => {
   const share = units(event.target.share.value, unit), error = byId('share-error');
   if (share === null || share < 0) { error.textContent = '份额要填不小于 0 的数字'; return; }
   if (await act('api/admin/account/' + target.account + '/share', {method: 'POST', body: {share}}, error)) {
-    saved('share-saved', '份额已改成 ' + usd(share));
+    saved('share-saved', '已保存');
     loadEntries(0);
   }
 });
@@ -342,10 +338,10 @@ byId('share-form').addEventListener('submit', async event => {
 byId('adjust-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target, amount = units(form.amount.value, unit), error = byId('adjust-error');
-  if (amount === null || amount === 0) { error.textContent = '请填一个不是 0 的数字'; return; }
+  if (amount === null || amount === 0) { error.textContent = '请填不是 0 的数字'; return; }
   if (await act('api/admin/account/' + target.account + '/adjust', {method: 'POST', body: {amount, note: form.note.value}}, error)) {
     form.reset();
-    saved('adjust-saved', '已记上 ' + signed(amount));
+    saved('adjust-saved', '已记上');
     loadEntries(0);
   }
 });
@@ -358,7 +354,7 @@ async function loadEntries(before) {
   try {
     doc = await api('api/admin/account/' + account + '/entries' + (before ? '?before=' + before : ''));
   } catch (e) {
-    if (!before) rows.replaceChildren(el('tr', null, el('td', {class: 'empty', colspan: 4}, e === loginNeeded ? '登录已失效' : e.message || '没有读到')));
+    if (!before) rows.replaceChildren(el('tr', null, el('td', {class: 'empty', colspan: 4}, e === loginNeeded ? '登录已失效' : e.message || '读取失败')));
     return;
   }
   if (!target || target.account !== account) return;

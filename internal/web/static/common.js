@@ -24,7 +24,7 @@ async function rotate() {
     });
     if (r.status === 401 || r.status === 403) throw loginNeeded;
     // New API allows a limited number of sign-ins and session renewals per address (20 in 20 minutes by default).
-    if (r.status === 429) throw Error('刷新得太频繁了，请过几分钟再打开这个页面');
+    if (r.status === 429) throw Error('刷新太频繁，过几分钟再试');
     let doc = null;
     try { doc = await r.json(); } catch {}
     if (r.status === 409 && doc?.code === 'AUTH_REFRESH_RACE' && delays.length) {

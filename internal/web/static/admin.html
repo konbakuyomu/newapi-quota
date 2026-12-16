@@ -13,7 +13,7 @@
     <h1>额度管理</h1>
     <div class="gate-body">
       <p id="note">正在读取…</p>
-      <a class="btn primary" id="login" href="/" hidden>去 New API 登录</a>
+      <a class="btn primary" id="login" href="/" hidden>登录</a>
     </div>
   </section>
 
@@ -32,10 +32,9 @@
     <div class="stack" id="categories"></div>
     <details class="slip fold" id="wallets" hidden>
       <summary><h2>钱包对照</h2><span id="wallet-summary"></span></summary>
-      <p class="fine">成员在 New API 的钱包应当等于他各分类余额之和。钱包多出来，是里面有这套额度之外的钱；钱包少了，他的额度就用不满。</p>
       <div class="scroll">
         <table>
-          <thead><tr><th>成员</th><th class="num">各分类余额之和</th><th class="num">New API 钱包</th><th class="num hide-narrow">还没推过去</th><th class="num">相差</th></tr></thead>
+          <thead><tr><th>成员</th><th class="num">余额合计</th><th class="num">钱包</th><th class="num hide-narrow">待同步</th><th class="num">相差</th></tr></thead>
           <tbody id="wallet-rows"></tbody>
         </table>
       </div>
@@ -47,24 +46,23 @@
     <form class="pane" method="dialog" id="category-form">
       <h2 id="category-title">新建分类</h2>
       <label class="field">名称<input class="input" type="text" name="name" maxlength="40" required></label>
-      <div class="field"><span>包含的渠道</span>
+      <div class="field"><span>渠道</span>
         <div class="channels" id="channel-list"></div>
-        <small>渠道本身还在 New API 的「渠道管理」里维护。新加进来的渠道，要在它的「请求处理插件」里选上「额度闸门」。</small>
+        <small>新加的渠道要在 New API 里绑上「额度闸门」</small>
       </div>
       <div class="row2">
         <label class="field">发放方式<select class="input" name="period">
           <option value="none">一次性</option><option value="day">每天</option><option value="week">每周</option><option value="month">每月</option>
         </select></label>
-        <label class="field" id="anchor-field">从什么时候开始算<input class="input" type="datetime-local" name="anchor"><small>不填：今天 0 点</small></label>
-        <label class="field" id="expires-field">到期时间<input class="input" type="datetime-local" name="expires"><small>不填：长期有效</small></label>
+        <label class="field" id="anchor-field">周期起点<input class="input" type="datetime-local" name="anchor"><small>不填 = 今天 0 点</small></label>
+        <label class="field" id="expires-field">到期时间<input class="input" type="datetime-local" name="expires"><small>不填 = 长期有效</small></label>
       </div>
-      <label class="check" id="carry-field"><input type="checkbox" name="carry"><span>没用完的留到下一期（不勾：每期重置为份额）</span></label>
-      <label class="field">总额度（美元）<input class="input" type="number" name="total" min="0" step="any" value="0"><small>成员份额之和不能超过它。0：不设上限</small></label>
+      <label class="check" id="carry-field"><input type="checkbox" name="carry"><span>余额结转到下一期</span></label>
+      <label class="field">总额度（美元）<input class="input" type="number" name="total" min="0" step="any" value="0"><small>0 = 不设上限</small></label>
       <details class="more">
         <summary>更多设置</summary>
         <div>
-          <label class="field">给每个进行中的请求预留（美元）<input class="input" type="number" name="hold" min="0" step="any" value="0">
-            <small id="hold-help">用来防止同时发出的几个请求一起超支。0：自动，取这个分类最近 50 次请求里最贵的一次。</small></label>
+          <label class="field">单个请求预留（美元）<input class="input" type="number" name="hold" min="0" step="any" value="0"><small>0 = 自动</small></label>
         </div>
       </details>
       <p class="error" id="category-error" role="alert"></p>
@@ -82,10 +80,10 @@
       <label class="field">成员<select class="input" name="user" required></select></label>
       <label class="field"><span id="share-label">份额（美元）</span><input class="input" type="number" name="share" min="0" step="any" required></label>
       <details class="more" id="takeover">
-        <summary>接管他原有的额度</summary>
+        <summary>接管原有额度</summary>
         <div>
-          <label class="field">现在的余额（美元）<input class="input" type="number" name="opening" step="any"><small>不填：等于份额</small></label>
-          <label class="check"><input type="checkbox" name="in_wallet"><span>这笔余额已经在他的 New API 钱包里，钱包不要再加一次</span></label>
+          <label class="field">现有余额（美元）<input class="input" type="number" name="opening" step="any"><small>不填 = 份额</small></label>
+          <label class="check"><input type="checkbox" name="in_wallet"><span>余额已在钱包里，不再加钱</span></label>
         </div>
       </details>
       <p class="error" id="account-error" role="alert"></p>
@@ -103,15 +101,13 @@
       <dl class="facts" id="member-facts"></dl>
       <form class="section" id="share-form">
         <label class="field"><span id="member-share-label">份额（美元）</span>
-          <span class="inline"><input class="input" type="number" name="share" min="0" step="any" required><button class="btn" type="submit">保存</button></span>
-          <small>差额立刻加到余额上，调低就立刻扣；以后每期按新份额发。</small></label>
+          <span class="inline"><input class="input" type="number" name="share" min="0" step="any" required><button class="btn" type="submit">保存</button></span></label>
         <p class="saved" id="share-saved" role="status"></p>
         <p class="error" id="share-error" role="alert"></p>
       </form>
       <form class="section" id="adjust-form">
-        <label class="field">只加减这一次（美元）
-          <span class="inline three"><input class="input" type="number" name="amount" step="any" placeholder="5 或 -2" required><input class="input" type="text" name="note" maxlength="200" placeholder="备注，可不填"><button class="btn" type="submit">记上</button></span>
-          <small>不影响份额；负数是扣。</small></label>
+        <label class="field">加减余额（美元）
+          <span class="inline three"><input class="input" type="number" name="amount" step="any" placeholder="+5 或 -2" required><input class="input" type="text" name="note" maxlength="200" placeholder="备注"><button class="btn" type="submit">记上</button></span></label>
         <p class="saved" id="adjust-saved" role="status"></p>
         <p class="error" id="adjust-error" role="alert"></p>
       </form>
