@@ -140,6 +140,25 @@ const PHONE = { width: 390, height: 844 };
   const dialogFits = await phoneAdmin.page.$eval('#member-dialog', d => d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= window.innerWidth);
   record('both pages and the member dialog fit a phone screen without sideways scrolling', memberFits && adminFits && dialogFits, { memberFits, adminFits, dialogFits });
 
+  // Inside New API's console: a chat link in its sidebar shows the page in a frame of the same origin
+  // (the frame below is the one New API rc.52 writes), and the console's theme may differ from the system's.
+  const framed = await signedIn(browser, 'u1', 'Lab-member-pw-1');
+  await framed.page.route(FRONT + '/chat/0', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><html class="dark"><body><iframe src="' + FRONT + '/quota/" class="h-full w-full border-0" allow="camera; microphone" title="Chat preset"></iframe></body></html>',
+  }));
+  await framed.page.goto(FRONT + '/chat/0');
+  const inner = framed.page.frameLocator('iframe');
+  await inner.locator('#windows .win').first().waitFor();
+  const paper = () => inner.locator('.balance').evaluate(e => [document.documentElement.dataset.theme, getComputedStyle(e).backgroundColor]);
+  const dark = await paper();
+  await framed.page.evaluate(() => { document.documentElement.className = 'light'; });
+  await framed.page.waitForFunction(() => document.querySelector('iframe').contentDocument.documentElement.dataset.theme === 'light');
+  const light = await paper();
+  record('inside New API\'s console the page signs in as on its own and follows the console\'s theme',
+    (await inner.locator('#who').textContent()) === 'U1' && dark[0] === 'dark' && light[0] === 'light' && dark[1] !== light[1] && framed.problems.length === 0,
+    { who: await inner.locator('#who').textContent(), dark, light, problems: framed.problems });
+
   // Nobody signed in.
   const guest = await signedIn(browser);
   await guest.page.goto(FRONT + '/quota/');
