@@ -78,8 +78,11 @@
   <dialog id="account-dialog">
     <form class="pane" method="dialog" id="account-form">
       <h2 id="account-title">添加成员</h2>
-      <label class="field">成员<select class="input" name="user" required></select></label>
-      <label class="field"><span id="share-label">份额（美元）</span><input class="input" type="number" name="share" min="0" step="any" required></label>
+      <label class="field">用户分组<select class="input" name="group"></select></label>
+      <div class="field"><span>成员</span>
+        <div class="channels" id="member-list"></div>
+      </div>
+      <label class="field"><span id="share-label">每人份额（美元）</span><input class="input" type="number" name="share" min="0" step="any" required><small id="account-sum"></small></label>
       <details class="more" id="takeover">
         <summary>接管原有额度</summary>
         <div>
@@ -90,7 +93,7 @@
       <p class="error" id="account-error" role="alert"></p>
       <div class="buttons">
         <button class="btn" type="button" data-close>取消</button>
-        <button class="btn primary" type="submit">添加</button>
+        <button class="btn primary" type="submit" id="account-submit">添加</button>
       </div>
     </form>
   </dialog>

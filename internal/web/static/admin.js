@@ -254,36 +254,86 @@ arm(byId('category-remove'), '确认删除？', async () => {
   if (await act('api/admin/category/' + editing.id, {method: 'DELETE'}, byId('category-error'))) byId('category-dialog').close();
 });
 
-let adding = null; // the category a member is being added to
+let adding = null; // the category members are being added to
+
+// candidates are the members who can still be given a share of that category.
+function candidates() {
+  const have = new Set(adding.accounts.map(a => a.user_id));
+  return data.members.filter(m => m.status === 1 && !have.has(m.id));
+}
 
 function askAccount(c) {
   adding = c;
   const form = byId('account-form');
   byId('account-title').textContent = '给「' + c.name + '」添加成员';
   byId('account-error').textContent = '';
-  byId('share-label').textContent = c.period === 'none' ? '份额（美元，一次性）' : periodNames[c.period] + '份额（美元）';
-  const have = new Set(c.accounts.map(a => a.user_id));
-  form.user.replaceChildren(el('option', {value: ''}, '请选择'));
-  for (const m of data.members) {
-    if (have.has(m.id) || m.status !== 1) continue;
-    form.user.append(el('option', {value: m.id}, (m.display_name || m.username) + '（' + m.username + ' #' + m.id + ' · 分组 ' + m.group + '）'));
-  }
+  byId('share-label').textContent = c.period === 'none' ? '每人份额（美元，一次性）' : '每人' + periodNames[c.period] + '份额（美元）';
+  const groups = new Map();
+  for (const m of candidates()) groups.set(m.group, (groups.get(m.group) || 0) + 1);
+  form.group.replaceChildren(el('option', {value: ''}, '全部分组'),
+    ...[...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([name, n]) => el('option', {value: name}, name + '（' + n + ' 人）')));
   form.share.value = '';
   form.opening.value = '';
   form.in_wallet.checked = false;
   byId('takeover').open = false;
+  listMembers();
   byId('account-dialog').showModal();
 }
 
+// A user group brings all its members, ticked. "All groups" lists everyone and ticks nobody.
+function listMembers() {
+  const group = byId('account-form').group.value, list = byId('member-list');
+  const rows = candidates().filter(m => !group || m.group === group);
+  list.replaceChildren();
+  if (rows.length > 1) list.append(el('label', {class: 'all'}, [el('input', {type: 'checkbox', id: 'member-all'}), el('span', null, '全选')]));
+  for (const m of rows) {
+    const box = el('input', {type: 'checkbox', name: 'member', value: m.id});
+    box.checked = !!group;
+    list.append(el('label', null, [box, el('span', null, [
+      m.display_name || m.username, el('span', {class: 'sub'}, m.username + ' #' + m.id + (group ? '' : ' · 分组 ' + m.group)),
+    ])]));
+  }
+  if (!rows.length) list.append(el('span', {class: 'dim'}, '没有可以添加的成员'));
+  chosenChanged();
+}
+
+const memberBoxes = () => [...byId('member-list').querySelectorAll('input[name=member]')];
+const chosen = () => memberBoxes().filter(box => box.checked).map(box => Number(box.value));
+
+function chosenChanged() {
+  const form = byId('account-form'), n = chosen().length, all = byId('member-all');
+  if (all) {
+    all.checked = n === memberBoxes().length;
+    all.indeterminate = n > 0 && !all.checked;
+  }
+  const share = units(form.share.value, unit);
+  byId('account-sum').textContent = n > 1 && share > 0 ? n + ' 人合计 ' + usd(n * share) : '';
+  byId('account-submit').textContent = n > 1 ? '添加 ' + n + ' 人' : '添加';
+  byId('takeover').hidden = n > 1; // a balance taken over belongs to one member
+  byId('account-error').textContent = ''; // what was refused has been changed
+}
+
+byId('account-form').group.addEventListener('change', listMembers);
+byId('account-form').share.addEventListener('input', chosenChanged);
+byId('member-list').addEventListener('change', event => {
+  if (event.target.id === 'member-all') for (const box of memberBoxes()) box.checked = event.target.checked;
+  chosenChanged();
+});
+
 byId('account-form').addEventListener('submit', async event => {
   event.preventDefault();
-  const form = event.target, error = byId('account-error');
+  const form = event.target, error = byId('account-error'), users = chosen();
   const share = units(form.share.value, unit);
-  const opening = form.opening.value.trim() === '' ? null : units(form.opening.value, unit);
-  if (!form.user.value) { error.textContent = '请选择成员'; return; }
+  if (!users.length) { error.textContent = '请选择成员'; return; }
   if (share === null || share < 0) { error.textContent = '份额要填不小于 0 的数字'; return; }
-  const body = {category_id: adding.id, user_id: Number(form.user.value), share, opening, in_wallet: form.in_wallet.checked};
-  if (await act('api/admin/account', {method: 'POST', body}, error)) byId('account-dialog').close();
+  let request;
+  if (users.length === 1) {
+    const opening = form.opening.value.trim() === '' ? null : units(form.opening.value, unit);
+    request = ['api/admin/account', {category_id: adding.id, user_id: users[0], share, opening, in_wallet: form.in_wallet.checked}];
+  } else {
+    request = ['api/admin/accounts', {category_id: adding.id, share, user_ids: users}]; // all of them or none
+  }
+  if (await act(request[0], {method: 'POST', body: request[1]}, error)) byId('account-dialog').close();
 });
 
 // ---- one member's share: figures, the two changes, the journal, removal ----

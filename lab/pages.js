@@ -62,7 +62,7 @@ const PHONE = { width: 390, height: 844 };
   record('a category made on the page appears with its settings', facts.includes('每周') && facts.includes('$5.00'), { facts });
 
   await section.getByRole('button', { name: '添加成员' }).click();
-  await admin.page.selectOption('#account-form select[name=user]', { index: 1 });
+  await admin.page.locator('#member-list input[name=member]').first().check();
   await admin.page.fill('#account-form input[name=share]', '9');
   await admin.page.click('#account-form button[type=submit]');
   await admin.page.waitForFunction(() => document.getElementById('account-error').textContent !== '');
@@ -106,6 +106,46 @@ const PHONE = { width: 390, height: 844 };
   await section.waitFor({ state: 'detached' });
   record('removing a share or a category takes a second click on the same button', armed === '确认移除？' && still && closed && armedCategory === '确认删除？',
     { armed, still, closed, armedCategory });
+  // A whole user group at once: choosing the group ticks its members, and each gets the same share.
+  await admin.page.click('#new-category');
+  await admin.page.fill('#category-form input[name=name]', '按组添加');
+  await admin.page.fill('#category-form input[name=total]', '5');
+  await admin.page.click('#category-form button[type=submit]');
+  const team = admin.page.locator('#categories .blk', { has: admin.page.locator('h2', { hasText: '按组添加' }) });
+  await team.waitFor();
+  await team.getByRole('button', { name: '添加成员' }).click();
+  const tickedAtFirst = await admin.page.locator('#member-list input[name=member]:checked').count();
+  const groups = await admin.page.$$eval('#account-form select[name=group] option', options => options.map(o => o.textContent));
+  await admin.page.selectOption('#account-form select[name=group]', 'team-b');
+  const ticked = await admin.page.$$eval('#member-list input[name=member]:checked', boxes => boxes.map(b => b.closest('label').textContent));
+  await admin.page.fill('#account-form input[name=share]', '3');
+  const sum = await text('#account-sum'), submit = await text('#account-submit');
+  const takeover = await admin.page.isVisible('#takeover');
+  await admin.page.click('#account-form button[type=submit]'); // two shares of $3 pass the total of $5
+  await admin.page.waitForFunction(() => document.getElementById('account-error').textContent !== '');
+  const tooMuch = await text('#account-error');
+  const addedAnyway = await team.locator('tbody tr td.figure').count();
+  await admin.page.fill('#account-form input[name=share]', '2');
+  await admin.page.screenshot({ path: path.join(RUN, 'admin-add-group.png') });
+  await admin.page.click('#account-form button[type=submit]');
+  await team.locator('tbody tr td.figure').nth(1).waitFor();
+  const added = await team.locator('tbody tr').allTextContents();
+  record('choosing a user group ticks its members and gives each the same share, all of them or none',
+    tickedAtFirst === 0 && groups.some(g => g.startsWith('team-b（2 人）')) && ticked.length === 2 && ticked.every(t => /U[34]/.test(t)) &&
+    sum.includes('2 人合计 $6.00') && submit === '添加 2 人' && !takeover && tooMuch.includes('还想分 $6') && addedAnyway === 0 &&
+    added.length === 2 && added.every(row => row.includes('$2.00')),
+    { tickedAtFirst, groups, ticked, sum, submit, takeover, tooMuch, addedAnyway, added });
+  for (let left = 1; left >= 0; left--) {
+    await team.getByRole('button', { name: '管理' }).first().click();
+    await admin.page.waitForSelector('#entries tr td.time');
+    await admin.page.click('#member-remove');
+    await admin.page.click('#member-remove');
+    await admin.page.waitForFunction(n => document.querySelectorAll('#categories .blk[data-category="按组添加"] tbody td.figure').length === n, left);
+  }
+  await team.getByRole('button', { name: '编辑' }).click();
+  await admin.page.click('#category-remove');
+  await admin.page.click('#category-remove');
+  await team.waitFor({ state: 'detached' });
   record('the administrator page ran without script or content-policy errors', admin.problems.length === 0, { problems: admin.problems });
 
   // A member.

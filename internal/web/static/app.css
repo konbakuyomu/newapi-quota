@@ -254,6 +254,7 @@ dialog::backdrop { background: rgba(16, 17, 19, .5); }
 .channels { display: grid; gap: 2px; max-height: 200px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; font-weight: 400; }
 .channels label { display: flex; align-items: baseline; gap: 8px; }
 .channels label.taken { color: var(--text-3); }
+.channels label.all { margin-bottom: 4px; padding-bottom: 6px; border-bottom: 1px dashed var(--rule); font-weight: 600; }
 details.more { padding-top: 12px; border-top: 1px dashed var(--rule); }
 details.more > summary { font-size: .8125rem; font-weight: 600; color: var(--text-2); cursor: pointer; }
 details.more > div { display: grid; gap: 12px; margin-top: 12px; }

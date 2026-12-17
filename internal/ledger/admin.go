@@ -192,46 +192,85 @@ type AccountInput struct {
 
 // OpenAccount gives a member a share of a category.
 func (l *Ledger) OpenAccount(ctx context.Context, in AccountInput, actor int) (id int64, err error) {
-	if in.Share < 0 {
-		return 0, Invalid("份额不能是负数")
+	ids, err := l.OpenAccounts(ctx, []AccountInput{in}, actor)
+	if err != nil {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
+// OpenAccounts gives several members a share each, all of them or none: a whole user group in one
+// step. When one of several is refused, the refusal names that member.
+func (l *Ledger) OpenAccounts(ctx context.Context, ins []AccountInput, actor int) (ids []int64, err error) {
+	if len(ins) == 0 {
+		return nil, Invalid("请选择成员")
+	}
+	for _, in := range ins {
+		if in.Share < 0 {
+			return nil, Invalid("份额不能是负数")
+		}
 	}
 	err = l.change(ctx, func(tx pgx.Tx, now time.Time, head int64) error {
-		cat := l.cats[in.CategoryID]
-		if cat == nil {
-			return Invalid("这个分类不存在")
+		ids = ids[:0]
+		// The total is checked for everything asked for at once, so the refusal states the whole sum.
+		asked := map[int]int64{}
+		for _, in := range ins {
+			asked[in.CategoryID] += in.Share
 		}
-		if a, err := l.account(ctx, tx, cat.ID, in.UserID); err != nil {
-			return err
-		} else if a != nil {
-			return Invalid("这个成员已经有这个分类的份额")
+		for category, sum := range asked {
+			cat := l.cats[category]
+			if cat == nil {
+				return Invalid("这个分类不存在")
+			}
+			if err := l.room(ctx, tx, cat, sum); err != nil {
+				return err
+			}
 		}
-		if err := l.room(ctx, tx, cat, in.Share); err != nil {
-			return err
+		for _, in := range ins {
+			id, err := l.open(ctx, tx, now, head, in, actor)
+			var refused Invalid
+			if len(ins) > 1 && errors.As(err, &refused) {
+				return Invalid(fmt.Sprintf("用户 #%d：%s", in.UserID, refused))
+			}
+			if err != nil {
+				return err
+			}
+			ids = append(ids, id)
 		}
-		a := &Account{CategoryID: cat.ID, UserID: in.UserID, Share: in.Share}
-		if cat.Period != "none" {
-			a.PeriodNo = periodAt(cat.Anchor, cat.Period, now, l.opt.Location)
-		} else if cat.Expires != nil && !now.Before(*cat.Expires) {
-			return Invalid("这个分类已经到期")
-		}
-		a.Since = head // what the member used up to here was used without this share (see book)
-		if err := tx.QueryRow(ctx, `INSERT INTO quota.account (category_id, user_id, share, period_no, since_log_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-			a.CategoryID, a.UserID, a.Share, a.PeriodNo, a.Since).Scan(&a.ID); err != nil {
-			return err
-		}
-		id = a.ID
-		opening := in.Share
-		if in.Opening != nil {
-			opening = *in.Opening
-		}
-		note := ""
-		if in.InWallet {
-			note = "钱包里已有这笔余额"
-		}
-		_, err := l.post(ctx, tx, a, entry{kind: "opening", amount: opening, at: now, note: note, actor: &actor, mirror: !in.InWallet})
-		return err
+		return nil
 	})
-	return id, err
+	return ids, err
+}
+
+// open adds one share inside an administrator action. The category's total has been checked.
+func (l *Ledger) open(ctx context.Context, tx pgx.Tx, now time.Time, head int64, in AccountInput, actor int) (int64, error) {
+	cat := l.cats[in.CategoryID]
+	if a, err := l.account(ctx, tx, cat.ID, in.UserID); err != nil {
+		return 0, err
+	} else if a != nil {
+		return 0, Invalid("这个成员已经有这个分类的份额")
+	}
+	a := &Account{CategoryID: cat.ID, UserID: in.UserID, Share: in.Share}
+	if cat.Period != "none" {
+		a.PeriodNo = periodAt(cat.Anchor, cat.Period, now, l.opt.Location)
+	} else if cat.Expires != nil && !now.Before(*cat.Expires) {
+		return 0, Invalid("这个分类已经到期")
+	}
+	a.Since = head // what the member used up to here was used without this share (see book)
+	if err := tx.QueryRow(ctx, `INSERT INTO quota.account (category_id, user_id, share, period_no, since_log_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		a.CategoryID, a.UserID, a.Share, a.PeriodNo, a.Since).Scan(&a.ID); err != nil {
+		return 0, err
+	}
+	opening := in.Share
+	if in.Opening != nil {
+		opening = *in.Opening
+	}
+	note := ""
+	if in.InWallet {
+		note = "钱包里已有这笔余额"
+	}
+	_, err := l.post(ctx, tx, a, entry{kind: "opening", amount: opening, at: now, note: note, actor: &actor, mirror: !in.InWallet})
+	return a.ID, err
 }
 
 // room refuses a share that would take the category past its total.

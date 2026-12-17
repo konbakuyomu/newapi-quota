@@ -74,8 +74,15 @@ def main():
 
     for name in ("u1", "u2"):
         must(call("POST", "/api/user/", {"username": name, "password": MEMBER_PW, "display_name": name.upper()}, root), "user " + name)
+    # Two more in a user group of their own, for the page's "add a whole group" step. They never send a request.
+    for name in ("u3", "u4"):
+        must(call("POST", "/api/user/", {"username": name, "password": MEMBER_PW, "display_name": name.upper()}, root), "user " + name)
     rows = must(call("GET", "/api/user/?p=1&page_size=50", bearer=root), "list users")["items"]
     lab["users"] = {row["username"]: row["id"] for row in rows if row["username"] != "root"}
+    for row in rows:
+        if row["username"] in ("u3", "u4"):
+            must(call("PUT", "/api/user/", {"id": row["id"], "username": row["username"], "display_name": row["display_name"],
+                                            "group": "team-b"}, root), "group of " + row["username"])
     # Members start with an empty wallet: everything in it will come from their shares.
     for uid in lab["users"].values():
         must(call("POST", "/api/user/manage", {"id": uid, "action": "add_quota", "mode": "override", "value": 0}, root), "empty wallet")

@@ -124,6 +124,7 @@ func (s *Server) Web() http.Handler {
 	mux.HandleFunc("POST /api/admin/category", s.signedIn(true, s.saveCategory))
 	mux.HandleFunc("DELETE /api/admin/category/{id}", s.signedIn(true, s.closeCategory))
 	mux.HandleFunc("POST /api/admin/account", s.signedIn(true, s.openAccount))
+	mux.HandleFunc("POST /api/admin/accounts", s.signedIn(true, s.openAccounts))
 	mux.HandleFunc("POST /api/admin/account/{id}/share", s.signedIn(true, s.setShare))
 	mux.HandleFunc("POST /api/admin/account/{id}/adjust", s.signedIn(true, s.adjust))
 	mux.HandleFunc("DELETE /api/admin/account/{id}", s.signedIn(true, s.closeAccount))
@@ -323,6 +324,35 @@ func (s *Server) openAccount(w http.ResponseWriter, r *http.Request, who newapi.
 	}
 	log.Printf("admin %d (%s) gave user %d a share of %d in category %d", who.ID, who.Username, in.UserID, in.Share, in.CategoryID)
 	reply(w, http.StatusOK, map[string]any{"id": id})
+	return nil
+}
+
+// openAccounts gives the same share to several members at once: the members of a user group, as the page picks them.
+func (s *Server) openAccounts(w http.ResponseWriter, r *http.Request, who newapi.User) error {
+	var in struct {
+		CategoryID int   `json:"category_id"`
+		Share      int64 `json:"share"`
+		UserIDs    []int `json:"user_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		return ledger.Invalid("请求内容不是有效的 JSON")
+	}
+	if len(in.UserIDs) == 0 || len(in.UserIDs) > 500 {
+		return ledger.Invalid("一次添加 1 到 500 个成员")
+	}
+	ins := make([]ledger.AccountInput, len(in.UserIDs))
+	for i, user := range in.UserIDs {
+		if user <= 0 {
+			return ledger.Invalid("请选择成员")
+		}
+		ins[i] = ledger.AccountInput{CategoryID: in.CategoryID, UserID: user, Share: in.Share}
+	}
+	ids, err := s.Ledger.OpenAccounts(r.Context(), ins, who.ID)
+	if err != nil {
+		return err
+	}
+	log.Printf("admin %d (%s) gave users %v a share of %d each in category %d", who.ID, who.Username, in.UserIDs, in.Share, in.CategoryID)
+	reply(w, http.StatusOK, map[string]any{"ids": ids})
 	return nil
 }
 

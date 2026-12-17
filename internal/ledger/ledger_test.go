@@ -466,6 +466,44 @@ func TestSharesCannotExceedTheTotal(t *testing.T) {
 	same(t, "entries", b.entries(acc), "opening 200, adjust -50")
 }
 
+func TestAGroupOfMembersIsAddedTogetherOrNotAtAll(t *testing.T) {
+	b := start(t)
+	cat := b.category(CategoryInput{Name: "DeepSeek", Channels: []int{17}, Total: 300})
+	group := func(share int64, users ...int) []AccountInput {
+		ins := make([]AccountInput, len(users))
+		for i, u := range users {
+			ins[i] = AccountInput{CategoryID: cat, UserID: u, Share: share}
+		}
+		return ins
+	}
+	open := func() int64 {
+		return b.number(`SELECT count(*) FROM quota.account WHERE category_id = $1 AND closed_at IS NULL`, cat)
+	}
+
+	_, err := b.l.OpenAccounts(b.ctx, group(150, 5, 6, 7), 1)
+	invalid(t, "three shares that together pass the total", err)
+	same(t, "the refusal states the whole sum", strings.Contains(fmt.Sprint(err), "还想分 $0.0009"), true) // 450 units at 500000 a dollar
+	same(t, "none was added", open(), 0)
+
+	ids, err := b.l.OpenAccounts(b.ctx, group(100, 5, 6), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, "two were added", len(ids), 2)
+	same(t, "first balance", b.balance(ids[0]), 100)
+	same(t, "second balance", b.balance(ids[1]), 100)
+	same(t, "each wallet gets its share", b.ops(5)+" | "+b.ops(6), "100 pending | 100 pending")
+
+	_, err = b.l.OpenAccounts(b.ctx, group(50, 7, 6), 1)
+	invalid(t, "a group with a member who already has a share", err)
+	same(t, "the refusal names him", strings.Contains(fmt.Sprint(err), "用户 #6"), true)
+	same(t, "the other one of that group was not added", open(), 2)
+	same(t, "and his wallet was left alone", b.ops(7), "")
+
+	_, err = b.l.OpenAccounts(b.ctx, nil, 1)
+	invalid(t, "nobody chosen", err)
+}
+
 func TestCategoriesAndSharesCanBeChanged(t *testing.T) {
 	b := start(t)
 	one := b.category(CategoryInput{Name: "一", Channels: []int{1}})
