@@ -117,6 +117,14 @@ function paint() {
 // What needs the administrator comes first: a name for it, how much, then the items.
 function renderAlerts() {
   const out = [];
+  if (data.token_problem) {
+    const waiting = data.wallet_ops.filter(op => op.state !== 'failed').length;
+    out.push(el('section', {class: 'slip notice'}, [
+      el('h2', null, ['服务令牌失效', el('span', null, waiting + ' 笔待同步')]),
+      el('p', {class: 'help'}, '闸门照常；钱包变更排队，换上新令牌、重启服务后自动补上'),
+      el('p', {class: 'help'}, 'New API：' + data.token_problem),
+    ]));
+  }
   if (gates) {
     const body = el('tbody');
     let n = 0;

@@ -92,12 +92,8 @@ func run() error {
 
 	api := newapi.New(base, token)
 	var status newapi.Status
-	var self newapi.User
 	for {
 		if status, err = api.Status(ctx); err == nil {
-			self, err = api.Self(ctx)
-		}
-		if err == nil {
 			break
 		}
 		log.Printf("New API is not ready: %v", err)
@@ -107,10 +103,7 @@ func run() error {
 		case <-time.After(3 * time.Second):
 		}
 	}
-	log.Printf("New API %s, %.0f quota units per dollar; acting as %q (user %d)", status.Version, status.QuotaPerUnit, self.Username, self.ID)
-	if self.Role < 100 {
-		log.Printf("note: %q is not the root user, so New API will refuse wallet changes for other administrators", self.Username)
-	}
+	log.Printf("New API %s, %.0f quota units per dollar", status.Version, status.QuotaPerUnit)
 
 	book, err := ledger.Open(ctx, db, src, ledger.Options{Location: location, HoldTTL: holdTTL, HoldFloor: holdFloor, Unit: status.QuotaPerUnit})
 	if err != nil {
@@ -121,7 +114,7 @@ func run() error {
 	}
 
 	failed := make(chan error, 4)
-	go book.RunWallet(ctx, api, self.ID)
+	go watchToken(ctx, api, book)
 	go func() {
 		// Balances and periods stay current also when nobody is asking.
 		ticker := time.NewTicker(2 * time.Second)
@@ -164,6 +157,40 @@ func run() error {
 		_ = s.Shutdown(end)
 	}
 	return err
+}
+
+// watchToken starts the wallet changes once New API accepts the service's own token, then asks
+// again now and then, so that the administrator page shows a token that has expired or was revoked.
+// The gate and the pages do not use the token: they run whatever New API says about it.
+func watchToken(ctx context.Context, api *newapi.Client, book *ledger.Ledger) {
+	started, last := false, ""
+	for {
+		self, err := api.Self(ctx)
+		switch {
+		case err == nil && !started:
+			started = true
+			log.Printf("acting as %q (user %d) in New API", self.Username, self.ID)
+			if self.Role < 100 {
+				log.Printf("note: %q is not the root user, so New API will refuse wallet changes for other administrators", self.Username)
+			}
+			go book.RunWallet(ctx, api, self.ID)
+		case err != nil && !started && err.Error() != last && ctx.Err() == nil:
+			log.Printf("wallet changes wait: %v", err)
+		}
+		last = ""
+		if err != nil {
+			last = err.Error()
+		}
+		wait := 30 * time.Second
+		if started {
+			wait = 10 * time.Minute
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 }
 
 func env(name, fallback string) string {

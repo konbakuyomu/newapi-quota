@@ -768,6 +768,29 @@ func TestTheWalletFollowsTheBalances(t *testing.T) {
 	same(t, "the wallet got what the balance holds", b.number(`SELECT sum(amount) FROM quota.wallet_op`), b.balance(acc))
 }
 
+func TestChangesWaitWhileNewAPITurnsTheTokenAway(t *testing.T) {
+	b := start(t)
+	api := &fakeAPI{err: &Unauthorized{Message: "Unauthorized, the access token has expired"}}
+	cat := b.category(CategoryInput{Name: "DeepSeek", Channels: []int{17}})
+	acc := b.account(cat, 5, 100)
+	if err := b.l.Adjust(b.ctx, acc, 20, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	var unauthorized *Unauthorized
+	err := b.l.PushWallet(b.ctx, api, 1)
+	same(t, "the push stops at the token", errors.As(err, &unauthorized), true)
+	same(t, "the member's two changes were tried as one", api.took(), "5 +120")
+	same(t, "they wait, not failed", b.ops(5), "100 pending, 20 pending")
+	same(t, "nothing is left half sent", b.number(`SELECT count(*) FROM quota.wallet_op WHERE batch IS NOT NULL OR sent_at IS NOT NULL`), 0)
+
+	api.err = nil
+	if err := b.l.PushWallet(b.ctx, api, 1); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "once New API takes the token", api.took(), "5 +120")
+	same(t, "done", b.ops(5), "100 done, 20 done")
+}
+
 func TestAChangedNewAPITableStopsTheService(t *testing.T) {
 	db := pool(t)
 	ctx := context.Background()

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/konbakuyomu/newapi-quota/internal/ledger"
@@ -18,6 +20,9 @@ type Client struct {
 	Base  string // for example http://new-api:3000
 	Token string // an access token of an administrator, with the scopes profile:read and user:write
 	HTTP  *http.Client
+
+	mu      sync.Mutex
+	refused string // why New API turned the service's token away the last time; empty once it took it
 }
 
 func New(base, token string) *Client {
@@ -92,18 +97,29 @@ func (c *Client) Visitor(ctx context.Context, authorization string) (user User, 
 	return user, user.Status == 1, nil
 }
 
-// Self is the New API user the service's own token belongs to.
+// Self is the New API user the service's own token belongs to. A *ledger.Unauthorized error means
+// New API does not accept the token, or it belongs to someone who may not manage users.
 func (c *Client) Self(ctx context.Context) (User, error) {
-	user, ok, err := c.Visitor(ctx, "Bearer "+c.Token)
-	if err != nil {
+	var user User
+	status, env, err := c.asService(ctx, http.MethodGet, "/api/user/self", nil)
+	switch {
+	case err != nil:
 		return user, err
+	case status != http.StatusOK: // a busy or broken New API says nothing about the token
+		return user, fmt.Errorf("New API answered %d to /api/user/self", status)
+	case !env.Success:
+		return user, c.turnedAway(refusal(status, env))
 	}
-	if !ok {
-		return user, fmt.Errorf("New API does not accept the service's access token")
+	if err := json.Unmarshal(env.Data, &user); err != nil || user.ID == 0 {
+		return user, fmt.Errorf("New API's /api/user/self answer has no user")
 	}
-	if user.Role < Admin {
-		return user, fmt.Errorf("the service's access token belongs to %q, who is not an administrator", user.Username)
+	switch {
+	case user.Status != 1:
+		return user, c.turnedAway(fmt.Sprintf("the token belongs to %q, who is disabled", user.Username))
+	case user.Role < Admin:
+		return user, c.turnedAway(fmt.Sprintf("the token belongs to %q, who is not an administrator", user.Username))
 	}
+	c.note("")
 	return user, nil
 }
 
@@ -113,21 +129,65 @@ func (c *Client) AdjustWallet(ctx context.Context, user int, delta int64) error 
 	if delta < 0 {
 		mode, value = "subtract", -delta
 	}
-	status, env, err := c.call(ctx, http.MethodPost, "/api/user/manage", "Bearer "+c.Token,
+	status, env, err := c.asService(ctx, http.MethodPost, "/api/user/manage",
 		map[string]any{"id": user, "action": "add_quota", "mode": mode, "value": value})
 	switch {
 	case err != nil:
 		return err
-	case status == http.StatusOK && env.Success:
-		return nil
 	case status >= 500:
 		return fmt.Errorf("New API answered %d", status)
 	}
-	message := env.Message
-	if message == "" {
-		message = fmt.Sprintf("HTTP %d", status)
+	c.note("") // New API took the token, whatever it says about the change
+	if status == http.StatusOK && env.Success {
+		return nil
 	}
-	return &ledger.Rejected{Message: message}
+	return &ledger.Rejected{Message: refusal(status, env)}
+}
+
+// TokenProblem says why New API turned away the service's own access token the last time the
+// service used it, or "" when New API took it.
+func (c *Client) TokenProblem() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.refused
+}
+
+// asService sends one request with the service's own token. New API answers 401 or 403 from its
+// authentication, before any handler looks at the request: that is a *ledger.Unauthorized error.
+func (c *Client) asService(ctx context.Context, method, path string, body any) (int, envelope, error) {
+	status, env, err := c.call(ctx, method, path, "Bearer "+c.Token, body)
+	if err == nil && (status == http.StatusUnauthorized || status == http.StatusForbidden) {
+		return status, env, c.turnedAway(refusal(status, env))
+	}
+	return status, env, err
+}
+
+// turnedAway notes why New API does not accept the service's token, and returns it as the error.
+func (c *Client) turnedAway(problem string) error {
+	c.note(problem)
+	return &ledger.Unauthorized{Message: problem}
+}
+
+// note keeps why New API last turned the token away ("" when it took it) and logs each change.
+func (c *Client) note(problem string) {
+	c.mu.Lock()
+	was := c.refused
+	c.refused = problem
+	c.mu.Unlock()
+	switch {
+	case problem != "" && problem != was:
+		log.Printf("New API does not accept the service's access token: %s", problem)
+	case problem == "" && was != "":
+		log.Printf("New API accepts the service's access token again")
+	}
+}
+
+// refusal is New API's own words for an answer that is not a success.
+func refusal(status int, env envelope) string {
+	if env.Message != "" {
+		return env.Message
+	}
+	return fmt.Sprintf("HTTP %d", status)
 }
 
 type Status struct {

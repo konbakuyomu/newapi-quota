@@ -265,7 +265,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, who newapi.Use
 	reply(w, http.StatusOK, map[string]any{
 		"user": who, "unit": s.Unit, "zone": s.Location.String(), "newapi_version": s.Version, "now": time.Now(),
 		"categories": view.Categories, "stray": view.Stray, "wallet_ops": view.WalletOps, "cursor": view.Cursor,
-		"members": members, "channels": channels,
+		"members": members, "channels": channels, "token_problem": s.API.TokenProblem(),
 	})
 	return nil
 }

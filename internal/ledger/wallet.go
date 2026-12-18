@@ -19,7 +19,9 @@ import (
 // Adjuster changes a wallet in New API.
 type Adjuster interface {
 	// AdjustWallet adds delta, which may be negative, to the user's wallet. A *Rejected error means
-	// New API refused and nothing changed; any other error leaves the outcome unknown.
+	// New API refused and nothing changed; an *Unauthorized error means New API turned away the
+	// service's token before it looked at the change, so nothing changed either; any other error
+	// leaves the outcome unknown.
 	AdjustWallet(ctx context.Context, user int, delta int64) error
 }
 
@@ -27,6 +29,18 @@ type Adjuster interface {
 type Rejected struct{ Message string }
 
 func (r *Rejected) Error() string { return "New API refused: " + r.Message }
+
+// Unauthorized is New API turning away the service's own access token: it expired, was revoked,
+// lost a scope or belongs to someone who may not manage users. The change itself was not looked
+// at, so it waits until the token is replaced.
+type Unauthorized struct{ Message string }
+
+func (u *Unauthorized) Error() string {
+	return "New API does not accept the service's access token: " + u.Message
+}
+
+// retryToken is how long wallet changes wait after New API turned the service's token away.
+const retryToken = 30 * time.Second
 
 type WalletOp struct {
 	ID        int64     `json:"id"`
@@ -64,7 +78,18 @@ func (l *Ledger) RunWallet(ctx context.Context, api Adjuster, adminID int) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
-		if err := l.PushWallet(ctx, api, adminID); err != nil && ctx.Err() == nil {
+		err := l.PushWallet(ctx, api, adminID)
+		var unauthorized *Unauthorized
+		if errors.As(err, &unauthorized) {
+			// Every other change would be turned away the same way: wait for a new token.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(retryToken):
+			}
+			continue
+		}
+		if err != nil && ctx.Err() == nil {
 			log.Printf("wallet: %v", err)
 		}
 		select {
@@ -122,7 +147,15 @@ func (l *Ledger) pushOne(ctx context.Context, api Adjuster, user int) error {
 	if sum != 0 {
 		err = api.AdjustWallet(ctx, user, sum)
 		var rejected *Rejected
+		var unauthorized *Unauthorized
 		switch {
+		case errors.As(err, &unauthorized):
+			// Nothing changed: the changes wait, unsent, until New API takes the service's token again.
+			if _, dbErr := l.db.Exec(ctx, `UPDATE quota.wallet_op SET state = 'pending', batch = NULL, sent_at = NULL, log_floor = NULL
+				WHERE batch = $1 AND state = 'sending'`, batch); dbErr != nil {
+				return dbErr
+			}
+			return err
 		case errors.As(err, &rejected):
 			log.Printf("wallet: user %d, change %+d: %v", user, sum, err)
 			_, err = l.db.Exec(ctx, `UPDATE quota.wallet_op SET state = 'failed', error = $1 WHERE batch = $2 AND state = 'sending'`, rejected.Message, batch)

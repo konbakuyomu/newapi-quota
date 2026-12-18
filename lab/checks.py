@@ -434,6 +434,54 @@ def main():
            before=before, first_request=r0["status"], bind=bound, bind_again=again, setting=setting, refused=r1, served=r2["status"],
            balance=balance(U1, "Later"), member_asks=as_member, outside_every_category=outside)
 
+    # ---- New API turns the service's own token away ----
+    service_token = (RUN / "newapi_token").read_text().strip()
+
+    def expire(seconds_ago):
+        sql("UPDATE user_access_tokens SET expires_at = %d WHERE name = 'quota-lab'" % (time.time() - seconds_ago if seconds_ago else 0))
+
+    def waiting(user):
+        return [op["state"] for op in overview()["wallet_ops"] if op["user_id"] == user]
+
+    def drained(user, limit=45):
+        end = time.time() + limit  # the service asks New API again every 30 seconds
+        while time.time() < end:
+            if not waiting(user):
+                return True
+            time.sleep(1)
+        return False
+
+    later_account = account(U1, "Later")["id"]
+    expire(60)
+    turned_away = http("GET", BASE + "/api/user/self", headers={"Authorization": "Bearer " + service_token})[0]
+    service("stop")
+    service("start")  # returns once the gate answers
+    r1 = chat("u1", "later-lab")
+    time.sleep(1.5)
+    w0, problem_start = wallet(U1), overview()["token_problem"]
+    must(quota("POST", "/api/admin/account/%d/adjust" % later_account, {"amount": COST, "note": "lab"}))
+    time.sleep(6)
+    queued_start, w1 = waiting(U1), wallet(U1)
+    expire(0)
+    back = drained(U1)
+    w2, problem_back = wallet(U1), overview()["token_problem"]
+    # The token stops working while the service runs.
+    expire(60)
+    must(quota("POST", "/api/admin/account/%d/adjust" % later_account, {"amount": COST, "note": "lab"}))
+    time.sleep(3)
+    queued_run, w3, problem_run = waiting(U1), wallet(U1), overview()["token_problem"]
+    expire(0)
+    back_run = drained(U1)
+    w4, problem_after = wallet(U1), overview()["token_problem"]
+    record("New API turns the service's own token away: the gate goes on, wallet changes wait and the administrator is told; they go through once the token is taken again",
+           turned_away == 401 and r1["status"] == 200 and "expired" in problem_start and queued_start == ["pending"] and w1 == w0
+           and back and w2 == w0 + COST and problem_back == ""
+           and queued_run == ["pending"] and w3 == w2 and "expired" in problem_run
+           and back_run and w4 == w2 + COST and problem_after == "" and balance(U1, "Later") == 2 * COST,
+           token=turned_away, request_after_restart=r1["status"], problem=problem_start, waiting=queued_start,
+           problem_while_running=problem_run, waiting_while_running=queued_run, wallet=[w0, w1, w2, w3, w4],
+           cleared=[problem_back, problem_after], balance=balance(U1, "Later"))
+
     # ---- what the gate costs ----
     def timed(model):
         out = []

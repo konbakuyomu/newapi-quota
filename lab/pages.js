@@ -6,9 +6,11 @@
 // Needs Playwright with Chromium.
 const { chromium } = require('playwright');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const FRONT = 'http://127.0.0.1:18080';
 const RUN = process.argv[2] || path.join(__dirname, 'run');
+const DSN = 'postgresql://newapi_lab:newapi_lab@127.0.0.1:' + (process.env.PGPORT || '5432') + '/newapi_lab';
 const results = [];
 
 function record(name, pass, detail) {
@@ -181,6 +183,32 @@ const PHONE = { width: 390, height: 844 };
   await admin.page.click('#category-remove');
   await admin.page.click('#category-remove');
   await gated.waitFor({ state: 'detached' });
+  // The service's own token: when New API turns it away, the next wallet change puts a notice at the top.
+  const lab = (file, args) => execFileSync(file, args, { env: { ...process.env, RUN } });
+  const token = expires => lab('psql', ['-q', '-v', 'ON_ERROR_STOP=1', DSN, '-c', 'UPDATE user_access_tokens SET expires_at = ' + expires + " WHERE name = 'quota-lab'"]);
+  const nudge = amount => admin.page.evaluate(async amount => {
+    const { api } = await import('./static/common.js');
+    const view = await api('api/admin/overview');
+    const account = view.categories.find(c => c.name === 'Later').accounts[0];
+    await api('api/admin/account/' + account.id + '/adjust', { method: 'POST', body: { amount, note: '页面检查' } });
+  }, amount);
+  token(Math.floor(Date.now() / 1000) - 60);
+  await nudge(5000);
+  const tokenNotice = admin.page.locator('#alerts .notice', { hasText: '服务令牌失效' });
+  for (let i = 0; i < 20 && await tokenNotice.count() === 0; i++) {
+    await admin.page.waitForTimeout(500);
+    await admin.page.click('#refresh');
+  }
+  const tokenText = await tokenNotice.count() ? await tokenNotice.textContent() : '';
+  await admin.page.screenshot({ path: path.join(RUN, 'admin-token.png') });
+  await nudge(-5000);
+  token(0);
+  lab(path.join(__dirname, 'service.sh'), ['stop']);
+  lab(path.join(__dirname, 'service.sh'), ['start']); // a new token takes a restart; the waiting changes go through
+  await admin.page.click('#refresh');
+  await tokenNotice.waitFor({ state: 'detached' });
+  record('when New API turns the service\'s token away, the administrator page says so at the top in New API\'s words; after a restart with a good token it is gone',
+    tokenText.includes('服务令牌失效') && tokenText.includes('1 笔待同步') && tokenText.includes('闸门照常') && tokenText.includes('expired'), { tokenText });
   record('the administrator page ran without script or content-policy errors', admin.problems.length === 0, { problems: admin.problems });
 
   // A member.
