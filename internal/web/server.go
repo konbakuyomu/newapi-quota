@@ -131,6 +131,8 @@ func (s *Server) Web() http.Handler {
 	mux.HandleFunc("GET /api/admin/account/{id}/entries", s.signedIn(true, s.entries))
 	mux.HandleFunc("POST /api/admin/wallet/{id}/retry", s.signedIn(true, s.retryWallet))
 	mux.HandleFunc("POST /api/admin/wallet/{id}/drop", s.signedIn(true, s.dropWallet))
+	mux.HandleFunc("GET /api/admin/gates", s.signedIn(true, s.gates))
+	mux.HandleFunc("POST /api/admin/channel/{id}/gate", s.signedIn(true, s.bindGate))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

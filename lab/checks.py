@@ -410,6 +410,30 @@ def main():
            r1["status"] == 400 and "你没有「DeepSeek」分类的额度" in r1["message"] and r2["status"] == 200 and balance(U1, "Gemini") == b0 - COST,
            no_share=r1["status"], no_share_message=r1["message"], with_share=r2["status"], balance_before=b0, balance_after=balance(U1, "Gemini"))
 
+    # ---- a channel put in a category without the gate ----
+    later, plugins = CH["ch-later"], lambda cid: json.loads(newapi("GET", "/api/channel/%d" % cid)["setting"] or "{}")
+    category("Later", ["ch-later"])
+    share(U1, "Later", 2 * COST)
+    shown = must(quota("GET", "/api/admin/gates"))["channels"]
+    before = shown.get(str(later), {})
+    r0 = chat("root", "later-lab")  # root has no share here, and nothing stops him yet (u2's wallet is spent)
+    bound = quota("POST", "/api/admin/channel/%d/gate" % later)
+    again = quota("POST", "/api/admin/channel/%d/gate" % later)
+    setting = plugins(later)
+    r1 = chat("root", "later-lab")
+    r2 = chat("u1", "later-lab")
+    settle()
+    as_member = quota("GET", "/api/admin/gates", who="u1")[0]
+    outside = quota("POST", "/api/admin/channel/%d/gate" % CH["ch-free"])
+    record("a channel in a category without the gate is shown so; one call binds it, as the signed-in administrator, keeping the channel's other settings, and it is gated",
+           before == {"state": "unbound", "bind": "quota-gate-1"} and shown.get(str(CH["ch-gpt"]), {}).get("state") == "bound"
+           and r0["status"] == 200 and bound[0] == 200 and bound[1]["changed"] and bound[1]["coverage"] == {"state": "bound"}
+           and again[0] == 200 and not again[1]["changed"] and setting == {"thinking_to_content": True, "request_plugins": ["quota-gate-1"]}
+           and r1["status"] == 400 and "你没有「Later」分类的额度" in r1["message"] and r2["status"] == 200 and balance(U1, "Later") == COST
+           and as_member == 403 and outside[0] == 400,
+           before=before, first_request=r0["status"], bind=bound, bind_again=again, setting=setting, refused=r1, served=r2["status"],
+           balance=balance(U1, "Later"), member_asks=as_member, outside_every_category=outside)
+
     # ---- what the gate costs ----
     def timed(model):
         out = []

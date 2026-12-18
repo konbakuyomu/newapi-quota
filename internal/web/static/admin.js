@@ -3,6 +3,7 @@ import {api, arm, byId, clock, el, kindNames, loginNeeded, meter, moment, money,
 const button = byId('refresh'), pageError = byId('page-error');
 let data = null, unit = 500000, zone = 'UTC', loading = null;
 let members = new Map(), channels = new Map();
+let gates = null, gatesNote = ''; // per channel in a category: does the quota gate run on it (null: not known)
 
 const usd = v => money(v, unit);
 const signed = v => (v > 0 ? '+' : '') + usd(v);
@@ -34,6 +35,7 @@ async function load() {
     members = new Map(data.members.map(m => [m.id, m]));
     channels = new Map(data.channels.map(c => [c.id, c]));
     render();
+    loadGates();
   } catch (e) {
     if (e === loginNeeded) gate('请用管理员账号登录 New API', true);
     else if (byId('page').hidden) gate(e.message || '暂时读不到', false);
@@ -42,6 +44,36 @@ async function load() {
     button.disabled = false;
     button.classList.remove('is-syncing');
   }
+}
+
+// loadGates asks, as the visitor, which channels in a category the quota gate covers. It never holds up the page.
+async function loadGates() {
+  try {
+    const doc = await api('api/admin/gates');
+    gates = doc.unknown ? null : doc.channels;
+    gatesNote = doc.unknown || '';
+  } catch (e) {
+    if (e === loginNeeded) return;
+    gates = null;
+    gatesNote = e.message || '读不到';
+  }
+  if (data && !byId('page').hidden) paint();
+}
+
+const covered = g => g && (g.state === 'bound' || g.state === 'global');
+const gateWords = {partial: '闸门只管一部分', off: '闸门已停用', unbound: '未绑闸门', missing: '没有闸门', unknown: '闸门状态不明'};
+
+// bind puts the gate on one channel, as the signed-in administrator.
+async function bind(id) {
+  let failure = '';
+  try {
+    await api('api/admin/channel/' + id + '/gate', {method: 'POST'});
+  } catch (e) {
+    failure = channelName(id) + ' 没绑上闸门：' + (e === loginNeeded ? '登录已失效' : e.message || '没有成功');
+  }
+  if (loading) await loading;
+  await refresh();
+  pageError.textContent = failure; // after the refresh, which clears it
 }
 
 function refresh() {
@@ -65,10 +97,7 @@ async function act(path, options, errorNode = pageError) {
 function render() {
   byId('who').textContent = data.user.display_name || data.user.username;
   pageError.textContent = '';
-  renderAlerts();
-  byId('categories').replaceChildren(...(data.categories.length ? data.categories.map(categorySlip) : [el('section', {class: 'slip blk empty-blk'}, [
-    el('h2', null, '还没有分类'),
-  ])]));
+  paint();
   renderWallets();
   byId('foot').textContent = 'New API ' + (data.newapi_version || '') + ' · 已读到日志 #' + data.cursor +
     ' · 更新于 ' + clock(data.now, zone) + '（' + zoneName(zone) + '）';
@@ -77,9 +106,36 @@ function render() {
   if (byId('member-dialog').open) fillMember();
 }
 
+// paint draws what the gate status changes: the alerts and the categories.
+function paint() {
+  renderAlerts();
+  byId('categories').replaceChildren(...(data.categories.length ? data.categories.map(categorySlip) : [el('section', {class: 'slip blk empty-blk'}, [
+    el('h2', null, '还没有分类'),
+  ])]));
+}
+
 // What needs the administrator comes first: a name for it, how much, then the items.
 function renderAlerts() {
   const out = [];
+  if (gates) {
+    const body = el('tbody');
+    let n = 0;
+    for (const c of data.categories) for (const id of c.channels) {
+      const g = gates[id];
+      if (!g || covered(g)) continue;
+      n++;
+      body.append(el('tr', null, [
+        el('td', null, [channelName(id), el('span', {class: 'sub'}, '「' + c.name + '」')]),
+        el('td', null, [stamp(g.state === 'unknown' ? 'warn' : 'over', gateWords[g.state] || g.state), g.note ? el('span', {class: 'sub'}, g.note) : '']),
+        el('td', {class: 'act'}, g.bind ? arm(el('button', {class: 'btn small', type: 'button'}, '绑上闸门'), '确认绑上？', () => bind(id)) : ''),
+      ]));
+    }
+    if (n) out.push(el('section', {class: 'slip notice'}, [
+      el('h2', null, ['渠道没有闸门', el('span', null, n + ' 个')]),
+      el('p', {class: 'help'}, '没有闸门，份额用完也拦不住；绑上后，没有份额的人会被拒绝，所以先发份额再绑'),
+      table([th('渠道'), th('状态'), th('')], body),
+    ]));
+  }
   const failed = data.wallet_ops.filter(op => op.state === 'failed');
   if (failed.length) {
     const body = el('tbody');
@@ -123,7 +179,19 @@ function categorySlip(c) {
   const gone = expired(c);
   const facts = el('dl', {class: 'facts'});
   const fact = (k, v) => facts.append(el('div', null, [el('dt', null, k), el('dd', null, v)]));
-  fact('渠道', c.channels.length ? c.channels.map(channelName).join('、') : '未选');
+  const list = [];
+  for (const id of c.channels) {
+    if (list.length) list.push('、');
+    list.push(channelName(id));
+    if (gates && gates[id] && !covered(gates[id])) list.push(' ', stamp('over', gateWords[gates[id].state] || gates[id].state));
+  }
+  fact('渠道', list.length ? list : '未选');
+  if (c.channels.length) {
+    const open = gates ? c.channels.filter(id => gates[id] && !covered(gates[id])).length : 0;
+    fact('闸门', !gates ? el('span', {class: 'dim'}, gatesNote ? '看不到：' + gatesNote : '核对中…')
+      : open ? stamp('over', open + ' 个渠道没有')
+      : c.channels.some(id => !gates[id]) ? el('span', {class: 'dim'}, '核对中…') : '全部渠道都有');
+  }
   if (c.period === 'none') fact('发放', '一次性' + (c.expires ? '' : ' · 长期有效'));
   else fact('发放', periodNames[c.period] + (c.carry ? ' · 结转' : ' · 重置'));
   if (c.period !== 'none') fact(c.carry ? '下次发放' : '下次重置', at(c.period_end));
@@ -214,8 +282,11 @@ function askCategory(c) {
     const models = ch.models.split(',').filter(Boolean);
     const more = taken ? '已在「' + owner.get(ch.id).name + '」'
       : models.slice(0, 3).join('、') + (models.length > 3 ? ' 等 ' + models.length + ' 个模型' : '');
+    const g = gates && gates[ch.id];
     list.append(el('label', {class: taken ? 'taken' : ''}, [box, el('span', null, [
-      '#' + ch.id + ' ' + ch.name + (ch.status === 1 ? '' : '（已停用）'), more ? el('span', {class: 'sub'}, more) : '',
+      '#' + ch.id + ' ' + ch.name + (ch.status === 1 ? '' : '（已停用）'),
+      g && !covered(g) && !taken ? [' ', stamp('over', gateWords[g.state] || g.state)] : '',
+      more ? el('span', {class: 'sub'}, more) : '',
     ])]));
   }
   if (!data.channels.length) list.append(el('span', {class: 'dim'}, 'New API 里还没有渠道'));
@@ -256,10 +327,15 @@ arm(byId('category-remove'), '确认删除？', async () => {
 
 let adding = null; // the category members are being added to
 
-// candidates are the members who can still be given a share of that category.
+// candidates are the members who can still be given a share of that category; holders have one already.
+const holding = () => new Set(adding.accounts.map(a => a.user_id));
 function candidates() {
-  const have = new Set(adding.accounts.map(a => a.user_id));
+  const have = holding();
   return data.members.filter(m => m.status === 1 && !have.has(m.id));
+}
+function holders(group) {
+  const have = holding();
+  return data.members.filter(m => m.status === 1 && m.group === group && have.has(m.id));
 }
 
 function askAccount(c) {
@@ -268,10 +344,17 @@ function askAccount(c) {
   byId('account-title').textContent = '给「' + c.name + '」添加成员';
   byId('account-error').textContent = '';
   byId('share-label').textContent = c.period === 'none' ? '每人份额（美元，一次性）' : '每人' + periodNames[c.period] + '份额（美元）';
-  const groups = new Map();
-  for (const m of candidates()) groups.set(m.group, (groups.get(m.group) || 0) + 1);
+  // Every user group is listed; one whose members all have a share already cannot be chosen.
+  const groups = new Map(), have = holding();
+  for (const m of data.members) {
+    if (m.status !== 1) continue;
+    const g = groups.get(m.group) || {fresh: 0, held: 0};
+    have.has(m.id) ? g.held++ : g.fresh++;
+    groups.set(m.group, g);
+  }
   form.group.replaceChildren(el('option', {value: ''}, '全部分组'),
-    ...[...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([name, n]) => el('option', {value: name}, name + '（' + n + ' 人）')));
+    ...[...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([name, g]) => el('option', {value: name, disabled: !g.fresh},
+      name + (g.fresh ? '（' + g.fresh + ' 人' + (g.held ? '，另有 ' + g.held + ' 人已有份额' : '') + '）' : '（都已有份额）'))));
   form.share.value = '';
   form.opening.value = '';
   form.in_wallet.checked = false;
@@ -293,7 +376,14 @@ function listMembers() {
       m.display_name || m.username, el('span', {class: 'sub'}, m.username + ' #' + m.id + (group ? '' : ' · 分组 ' + m.group)),
     ])]));
   }
-  if (!rows.length) list.append(el('span', {class: 'dim'}, '没有可以添加的成员'));
+  // Choosing the group again later adds only who joined it since: the others are shown, not ticked.
+  const held = group ? holders(group) : [];
+  for (const m of held) {
+    list.append(el('label', {class: 'taken'}, [el('input', {type: 'checkbox', checked: true, disabled: true}), el('span', null, [
+      m.display_name || m.username, el('span', {class: 'sub'}, m.username + ' #' + m.id + ' · 已有份额'),
+    ])]));
+  }
+  if (!rows.length) list.prepend(el('span', {class: 'dim'}, held.length ? '这个分组的人都已有份额' : '没有可以添加的成员'));
   chosenChanged();
 }
 

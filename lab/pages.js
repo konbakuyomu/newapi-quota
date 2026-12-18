@@ -135,6 +135,13 @@ const PHONE = { width: 390, height: 844 };
     sum.includes('2 人合计 $6.00') && submit === '添加 2 人' && !takeover && tooMuch.includes('还想分 $6') && addedAnyway === 0 &&
     added.length === 2 && added.every(row => row.includes('$2.00')),
     { tickedAtFirst, groups, ticked, sum, submit, takeover, tooMuch, addedAnyway, added });
+  // Choosing the group again offers only who has no share yet; here nobody, so the group cannot be chosen.
+  await team.getByRole('button', { name: '添加成员' }).click();
+  const again = await admin.page.$eval('#account-form select[name=group]', s =>
+    [...s.options].filter(o => o.value === 'team-b').map(o => ({ text: o.textContent, disabled: o.disabled }))[0]);
+  await admin.page.click('#account-dialog [data-close]');
+  record('a user group whose members all have a share is shown as such and cannot be chosen again',
+    again && again.text === 'team-b（都已有份额）' && again.disabled, { again });
   for (let left = 1; left >= 0; left--) {
     await team.getByRole('button', { name: '管理' }).first().click();
     await admin.page.waitForSelector('#entries tr td.time');
@@ -146,6 +153,34 @@ const PHONE = { width: 390, height: 844 };
   await admin.page.click('#category-remove');
   await admin.page.click('#category-remove');
   await team.waitFor({ state: 'detached' });
+  // The gate: a channel saved into a category without it is shown at the top, with a button that asks first.
+  await admin.page.click('#new-category');
+  await admin.page.fill('#category-form input[name=name]', '闸门按钮');
+  await admin.page.locator('#channel-list label', { hasText: 'ch-page' }).locator('input').check();
+  await admin.page.click('#category-form button[type=submit]');
+  const gated = admin.page.locator('#categories .blk', { has: admin.page.locator('h2', { hasText: '闸门按钮' }) });
+  const notice = admin.page.locator('#alerts .notice', { hasText: '渠道没有闸门' });
+  await notice.waitFor();
+  const noticeText = await notice.textContent();
+  await gated.locator('.facts', { hasText: '1 个渠道没有' }).waitFor();
+  await admin.page.screenshot({ path: path.join(RUN, 'admin-gate.png') });
+  const bindButton = notice.getByRole('button', { name: '绑上闸门' });
+  await bindButton.click();
+  const asked = await notice.locator('button').textContent();
+  const stillShown = await notice.count() === 1;
+  await notice.getByRole('button', { name: '确认绑上？' }).click();
+  await notice.waitFor({ state: 'detached' });
+  await gated.locator('.facts', { hasText: '全部渠道都有' }).waitFor();
+  const afterButton = await gated.locator('.facts').textContent();
+  const errorShown = await admin.page.textContent('#page-error');
+  record('a channel in a category without the gate is shown at the top; its button asks once more, then binds it',
+    noticeText.includes('ch-page') && noticeText.includes('未绑闸门') && noticeText.includes('闸门按钮') && noticeText.includes('先发份额再绑') &&
+    asked === '确认绑上？' && stillShown && afterButton.includes('全部渠道都有') && errorShown === '',
+    { noticeText, asked, afterButton, errorShown });
+  await gated.getByRole('button', { name: '编辑' }).click();
+  await admin.page.click('#category-remove');
+  await admin.page.click('#category-remove');
+  await gated.waitFor({ state: 'detached' });
   record('the administrator page ran without script or content-policy errors', admin.problems.length === 0, { problems: admin.problems });
 
   // A member.

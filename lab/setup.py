@@ -22,6 +22,8 @@ CHANNELS = [
     ("ch-free", "free-lab", MOCK, 0),            # stays outside every category
     ("ch-retry-a", "retry-lab", MOCK_FAIL, 10),  # tried first, always fails
     ("ch-retry-b", "retry-lab", MOCK, 0),
+    ("ch-later", "later-lab", MOCK, 0),          # put in a category later, without the gate: checks.py binds it
+    ("ch-page", "page-lab", MOCK, 0),            # the same, for the page: its button binds it
 ]
 GATED = ["ch-gpt", "ch-gemini", "ch-deepseek", "ch-retry-a", "ch-retry-b"]
 
@@ -107,6 +109,9 @@ def main():
         setting = json.loads(must(call("GET", "/api/channel/%d" % cid, bearer=root), "channel")["setting"] or "{}")
         setting["request_plugins"] = ["quota-gate-1"]
         must(call("PUT", "/api/channel/", {"id": cid, "setting": json.dumps(setting)}, root), "bind " + name)
+    # A setting of its own, which binding the gate must keep.
+    must(call("PUT", "/api/channel/", {"id": lab["channels"]["ch-later"], "setting": json.dumps({"thinking_to_content": True})}, root),
+         "setting of ch-later")
 
     # An access token for the service. In a deployment the administrator creates it in the dashboard
     # (personal settings → access tokens), which asks for a security verification; the lab writes the
